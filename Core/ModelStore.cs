@@ -44,7 +44,7 @@ public static class ModelStore
     static HttpClient CreateClient()
     {
         var c = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 10 }) { Timeout = Timeout.InfiniteTimeSpan };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("Painter/0.0.1");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("Painter/0.0.2");
         return c;
     }
 
