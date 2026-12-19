@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Painter</AssemblyName>
+    <RootNamespace>Painter</RootNamespace>
+    <Product>Painter</Product>
+    <AssemblyTitle>Painter</AssemblyTitle>
+    <Version>0.0.1</Version>
+    <Company>Creaps</Company>
+    <Authors>Onur AVCI</Authors>
+    <Copyright>© 2026 Onur AVCI</Copyright>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TieredPGO>true</TieredPGO>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <NoWarn>CS0618;CS8632;CA1416</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- Release: no debug symbols in the package -->
+  <PropertyGroup Condition="'$(Configuration)'=='Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- Local tests (Tests\ is not in git). Package.cmd builds with -p:NoTests=true. -->
+  <PropertyGroup Condition="Exists('Tests') And '$(NoTests)'!='true'">
+    <DefineConstants>$(DefineConstants);LOCAL_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="!Exists('Tests') Or '$(NoTests)'=='true'">
+    <Compile Remove="Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="App\**;Dist\**;deps\**;Installer\**" />
+    <None Remove="App\**;Dist\**;deps\**;Installer\**" />
+    <Page Remove="App\**;Dist\**;deps\**;Installer\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\Strings.*.txt" LogicalName="Painter.Strings.%(Filename)%(Extension)" WithCulture="false" Culture="" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(NuGetPackageRoot)microsoft.ai.directml\1.15.2\bin\x64-win\DirectML.dll" Link="DirectML.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" Condition="Exists('app.ico')" />
+    <Resource Include="docs\painter-icon.png" />
+    <None Include="app.ico" Link="painter.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('app.ico')" />
+  </ItemGroup>
+
+  <!-- Native debug files from the DirectML / ONNX Runtime packages are not needed at run time -->
+  <Target Name="DropNativeDebugFiles" AfterTargets="Build;Publish">
+    <ItemGroup>
+      <_DropOut Include="$(OutDir)DirectML.Debug.dll;$(OutDir)DirectML.Debug.pdb;$(OutDir)DirectML.pdb;$(OutDir)onnxruntime.lib" />
+      <_DropPub Include="$(PublishDir)DirectML.Debug.dll;$(PublishDir)DirectML.Debug.pdb;$(PublishDir)DirectML.pdb;$(PublishDir)onnxruntime.lib;$(PublishDir)*.pdb" Condition="'$(PublishDir)'!=''" />
+    </ItemGroup>
+    <Delete Files="@(_DropOut);@(_DropPub)" ContinueOnError="true" />
+  </Target>
+
+</Project>

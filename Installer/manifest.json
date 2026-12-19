@@ -1,0 +1,96 @@
+{
+  "id": "Creaps.Painter",
+  "name": "Painter",
+  "version": "0.0.1",
+  "exe": "Painter.exe",
+  "description": {
+    "en": "Paint, edit photos and make collages, with local AI tools.",
+    "tr": "Çiz, fotoğraf düzenle, kolaj yap; yerel yapay zekâ araçlarıyla."
+  },
+  "icon": "../app.ico",
+  "runtime": "net10-desktop",
+  "source": "../Dist/publish",
+  "quitArgs": "--quit",
+  "exclude": [
+    "*.lib",
+    "DirectML.Debug.dll",
+    "DirectML.pdb",
+    "DirectML.Debug.pdb"
+  ],
+  "afterInstall": "--register",
+  "beforeUninstall": "--unregister",
+  "registryKeys": [
+    "HKCU\\Software\\Classes\\Creaps.Painter.Image",
+    "HKCU\\Software\\Classes\\Creaps.Painter.Project",
+    "HKCU\\Software\\Classes\\Applications\\Painter.exe",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.png\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.png\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jfif\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.jfif\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.webp\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.webp\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.gif\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.gif\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.tif\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.tif\\shell\\Creaps.Painter.Resize",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\Creaps.Painter.Edit",
+    "HKCU\\Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\Creaps.Painter.Resize"
+  ],
+  "registryValues": [
+    {
+      "key": "HKCU\\Software\\Classes\\.png\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.jpg\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.jpeg\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.jfif\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.webp\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.bmp\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.gif\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.tif\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.tiff\\OpenWithProgids",
+      "name": "Creaps.Painter.Image"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.painter\\OpenWithProgids",
+      "name": "Creaps.Painter.Project"
+    },
+    {
+      "key": "HKCU\\Software\\Classes\\.resim\\OpenWithProgids",
+      "name": "Creaps.Painter.Project"
+    }
+  ],
+  "updateRepo": "onuravci-github/Painter",
+  "dataFolders": [
+    "%APPDATA%\\Creaps\\Painter",
+    "%LOCALAPPDATA%\\Creaps\\Painter"
+  ]
+}
