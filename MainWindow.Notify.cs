@@ -26,22 +26,30 @@ public partial class MainWindow
         catch { return null; }
     }
 
-    /// <summary>A picture or project file was written.</summary>
+    /// <summary>Tests: the text of the last "saved" notice (toast or desktop notice).</summary>
+    public string LastSavedMessage;
+
+    /// <summary>A picture or project file was written. The notice names the file and the folder it went to.</summary>
     internal PaintNotice NotifySaved(string path, bool project, BitmapSource thumb = null, int w = 0, int h = 0)
     {
         thumb ??= DocThumb();
         string name = System.IO.Path.GetFileName(path);
+        string folder = System.IO.Path.GetDirectoryName(path) ?? "";
         if (InFront)
         {
-            Toast(Loc.F("file.saved", name), Loc.T("file.open_folder"), () => PaintNotice.ShowInFolder(path), 4, thumb);
+            LastSavedMessage = Loc.F("file.saved_in", name, folder);
+            Toast(LastSavedMessage, Loc.T("notice.show_folder"), () => PaintNotice.ShowInFolder(path), 6, thumb);
             return null;
         }
         long len = 0;
         try { len = new FileInfo(path).Length; } catch { }
+        // the desktop notice is narrow: the folder is shown by its last part ("…\Pictures\Trips"); the toast shows it whole
+        var body = name + "\n" + Loc.F("notice.in_folder", ShortFolder(folder, 34));
+        LastSavedMessage = Loc.T(project ? "notice.saved" : "notice.exported") + "\n" + body;
         return PaintNotice.Show(new NoticeData
         {
             Title = Loc.T(project ? "notice.saved" : "notice.exported"),
-            Body = name,
+            Body = body,
             Detail = Loc.F("notice.detail", w > 0 ? w : Doc.W, h > 0 ? h : Doc.H, PaintNotice.SizeText(len)),
             Thumb = thumb,
             Click = BringToFront,
@@ -51,6 +59,15 @@ public partial class MainWindow
                 (Loc.T("notice.show_folder"), () => PaintNotice.ShowInFolder(path), false),
             }
         });
+    }
+
+    static string ShortFolder(string folder, int max)
+    {
+        if (folder.Length <= max) return folder;
+        var parts = folder.Split(System.IO.Path.DirectorySeparatorChar);
+        string tail = parts[^1];
+        for (int i = parts.Length - 2; i > 0 && tail.Length + parts[i].Length + 1 <= max - 2; i--) tail = parts[i] + "\\" + tail;
+        return "…\\" + tail;
     }
 
     /// <summary>An AI model finished downloading.</summary>

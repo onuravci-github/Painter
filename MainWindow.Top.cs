@@ -32,8 +32,8 @@ public partial class MainWindow
         menu.Click += (s, e) => ShowFilePage();
         TopLeft.Children.Add(menu);
 
-        Cat("brush", Loc.T("top.draw"), Loc.T("top.draw_tip"), () => SelectTool(TBrush), () => PanelTool is BrushTool or FillTool or PickTool or TextTool);
-        Cat("shapes", Loc.T("top.shapes"), Loc.T("top.shapes_tip"), () => SelectTool(lastShapeTool ?? TVec), () => PanelTool is VectorTool or Obj3DTool);
+        // Draw: the draw tools (strip on the left) + text and shapes (panel on the right) are one workspace
+        Cat("brush", Loc.T("top.draw"), Loc.T("top.draw_shapes_tip"), () => SelectTool(lastDrawTool ?? TBrush), () => IsDrawTool(PanelTool));
         Cat("crop", Loc.T("top.canvas"), Loc.T("top.canvas_tip"), () => SelectTool(TCanvas), () => PanelTool is CanvasTool);
         Cat("collage", Loc.T("top.collage"), Loc.T("top.collage_tip"), () => SelectTool(TCollage), () => PanelTool is CollageTool);
 
@@ -48,9 +48,47 @@ public partial class MainWindow
         TopRight.Children.Add(undoBtn); TopRight.Children.Add(redoBtn);
         TopRight.Children.Add(new Border { Width = 1, Height = 30, Background = U.B("#40FFFFFF"), Margin = new Thickness(6, 0, 6, 0) });
         TopRight.Children.Add(btn3D); TopRight.Children.Add(theme);
+        BuildDrawStrip();
+        CanvasHost.SizeChanged += (s, e) => FitSelBar();
+        LayersCard.SizeChanged += (s, e) => FitSelBar();
     }
 
-    Tool lastShapeTool;
+    Tool lastShapeTool, lastDrawTool;
+    readonly List<(ToggleButton b, Func<bool> on)> stripTools = new();
+
+    /// <summary>Tools of the Draw workspace: the strip's draw tools, text, lines/shapes and 3D objects.</summary>
+    bool IsDrawTool(Tool t) => t is BrushTool or FillTool or PickTool or TextTool or VectorTool or Obj3DTool;
+
+    /// <summary>The vertical strip on the left of the canvas: brushes (round brush first), eraser, fill, eyedropper.</summary>
+    void BuildDrawStrip()
+    {
+        DrawRow.Children.Clear();
+        stripTools.Clear();
+        ToggleButton Add(System.Windows.Media.Imaging.BitmapSource art, string icon, string tip, Action click, Func<bool> on)
+        {
+            FrameworkElement content = art != null ? new Image { Source = art, Width = 34, Height = 34, Stretch = Stretch.Uniform } : Icons.Get(icon, 22);
+            if (art != null) RenderOptions.SetBitmapScalingMode(content, BitmapScalingMode.HighQuality);
+            var b = new ToggleButton { Style = U.S("ToolTile"), Content = content, ToolTip = tip };
+            b.Click += (s, e) => { click(); SyncRibbon(); };
+            stripTools.Add((b, on));
+            DrawRow.Children.Add(b);
+            return b;
+        }
+        foreach (var k in BrushDefs.All)
+            Add(Art.Brush(k.ToString()), BrushIcon(k), BrushDefs.Name(k) + (k == BrushKind.Eraser ? " (E)" : k == BrushKind.Brush ? " (B)" : ""), () => SelectBrush(k), () => View.Tool == TBrush && TBrush.Kind == k);
+        DrawRow.Children.Add(new Border { Height = 1, Background = U.Line, Margin = new Thickness(4, 3, 8, 8) });
+        Add(Art.Brush("Fill"), "bucket", Loc.T("panel.fill") + " (G)", () => SelectTool(TFill), () => View.Tool == TFill);
+        Add(null, "pipette", Loc.T("panel.pick") + " (I)", () => SelectTool(TPick), () => View.Tool == TPick);
+    }
+
+    /// <summary>The selection bar may not run under the layer card: it wraps onto a second row when the canvas is narrow.</summary>
+    void FitSelBar()
+    {
+        if (SelBar == null || CanvasHost == null || LayersCard == null) return;
+        double s = (SelBar.LayoutTransform as ScaleTransform)?.ScaleX ?? 1;
+        double room = CanvasHost.ActualWidth - LayersCard.ActualWidth * s - 12 - 12 - 6; // margins: bar left, card right, gap between
+        SelBar.MaxWidth = room > 0 ? Math.Max(240, room / s) : double.PositiveInfinity;
+    }
 
     void Cat(string icon, string label, string tip, Action click, Func<bool> on)
     {
@@ -64,6 +102,7 @@ public partial class MainWindow
     void SyncRibbon()
     {
         foreach (var (b, on) in topTools) b.IsChecked = on();
+        foreach (var (b, on) in stripTools) b.IsChecked = on();
         BuildSelBar();
     }
 
@@ -110,7 +149,46 @@ public partial class MainWindow
             SelRow.Children.Add(new ContentControl { Content = Icons.Get("tolerance", 16), Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0), Focusable = false });
             SelRow.Children.Add(sl);
         }
+        DrawToolOptions(Sep);
         BuildSelActions();
+    }
+
+    /// <summary>Options of the active draw tool, in the bar on the canvas: brush size + opacity, fill tolerance + "visible picture".</summary>
+    void DrawToolOptions(Action sep)
+    {
+        var t = View.Tool;
+        if (t == TBrush)
+        {
+            var kind = TBrush.Kind;
+            sep();
+            SelRow.Children.Add(BarSlider(Loc.T("panel.brush_size"), 0, 1000, ToS(Settings.Size(kind), 500), v => $"{FromS(v, 500)}px", s => Num(s) is double d ? ToS(Math.Clamp(d, 1, 500), 500) : null,
+                v => { Settings.Sizes[kind.ToString()] = (float)FromS(v, 500); View.Overlay.InvalidateVisual(); }));
+            SelRow.Children.Add(BarSlider(Loc.T("panel.opacity"), 1, 100, Settings.Opacity(kind) * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.Opacities[kind.ToString()] = (float)(v / 100)));
+        }
+        else if (t == TFill)
+        {
+            sep();
+            SelRow.Children.Add(BarSlider(Loc.T("main.tolerance"), 0, 100, Settings.FillTol * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.FillTol = (float)(v / 100)));
+            var all = new ToggleButton { Style = U.S("Chip"), Content = Loc.T("panel.fill_visible"), ToolTip = Loc.T("panel.fill_all"), IsChecked = Settings.FillAll, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            all.Click += (s, e) => Settings.FillAll = all.IsChecked == true;
+            SelRow.Children.Add(all);
+        }
+    }
+
+    /// <summary>Compact "name  slider  value" for the bar on the canvas (the value can be typed in).</summary>
+    FrameworkElement BarSlider(string label, double min, double max, double v, Func<double, string> fmt, Func<string, double?> parse, Action<double> changed)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, Height = 33 };
+        var lab = new TextBlock { Text = label, FontSize = 12.5, Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
+        var s = new Slider { Width = 58, Minimum = min, Maximum = max, Value = v, VerticalAlignment = VerticalAlignment.Center };
+        var box = new TextBox { Text = fmt(v), Width = 48, TextAlignment = TextAlignment.Right, FontSize = 12.5, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Loc.T("panel.value_tip") };
+        bool sync = false;
+        s.ValueChanged += (o, e) => { if (sync) return; sync = true; box.Text = fmt(s.Value); sync = false; changed(s.Value); };
+        void Commit() { var p = parse(box.Text); if (p is double d) { sync = true; s.Value = Math.Clamp(d, min, max); sync = false; changed(s.Value); } box.Text = fmt(s.Value); }
+        box.KeyDown += (o, e) => { if (e.Key == Key.Enter) { Commit(); View.Focus(); e.Handled = true; } };
+        box.LostKeyboardFocus += (o, e) => Commit();
+        sp.Children.Add(lab); sp.Children.Add(s); sp.Children.Add(box);
+        return sp;
     }
 
     /// <summary>Selection actions while there is a selection, layer actions in the Move tool: a separate bar floating below the selection/layer.</summary>

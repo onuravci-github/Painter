@@ -12,16 +12,16 @@ build collages, play with simple 3D objects — and use local AI to select objec
 ## Features
 
 - **Painting:** pencil, brush, marker, spray, eraser; two colors (left / right mouse button), fill, color picker.
-- **Layers:** add, reorder, hide, opacity, merge; drag pictures in as new layers; transparent canvas.
+- **Layers:** add, reorder, hide, opacity, merge; drag pictures in as new layers; transparent canvas. Click any object to select its layer; every object has resize and rotate handles. New shapes and 3D objects go onto the selected layer (or their own layer, if you prefer).
 - **Selection:** rectangle, ellipse, lasso, magic wand; move, flip, mirror, cut to a new layer.
 - **Magic select (AI):** hover over an object and click — SAM 2.1 selects it with clean edges.
 - **Remove background (AI):** one click; soft edges; undoable.
 - **Text, shapes and vector drawings** that stay editable.
-- **3D objects:** add simple 3D shapes, rotate them, paint on them, move the light.
-- **Collage:** ready-made layouts; drop photos into cells, pan and zoom each one.
+- **3D objects:** add simple 3D shapes with real perspective and lighting; move, resize and rotate them with a gizmo, paint on them, move the light.
+- **Collage:** ready-made layouts or a free size; drop photos into cells, then pan, zoom and rotate each one; any background color. Drawing stays inside the cells.
 - **Canvas:** crop, resize, rotate, resample.
 - **Batch resize from Explorer:** select pictures → right-click → *Resize with Painter* (percent or pixels, fit / fill / pad / stretch, format, quality).
-- **Safe:** unlimited undo/redo, automatic recovery file, projects keep layers (`.painter`; older `.resim` projects still open).
+- **Safe:** unlimited undo/redo, automatic recovery file, projects keep layers (`.painter`; older `.resim` projects still open). Nothing is overwritten silently: saving asks for a name and folder, and Quick save (Ctrl+E) always picks a new file name.
 - **Notifications:** when a save, export, batch resize or AI model download finishes while Painter is in the background, a small notice with a thumbnail appears at the bottom-right. It never takes focus, stays quiet in fullscreen apps and Do Not Disturb, and can be turned off (settings menu → Notifications).
 - **Themes, interface size, English / Turkish.**
 
@@ -43,8 +43,8 @@ build collages, play with simple 3D objects — and use local AI to select objec
 
 ## Installation
 
-1. Download `Painter-0.0.1-Setup.exe` from the [Releases](../../releases) page and run it.
-2. Painter is installed for your user only (`%LOCALAPPDATA%\Programs\Creaps\Painter`); no administrator rights are needed.
+1. Download `Painter-0.0.3-Setup.exe` from the [Releases](../../releases) page and run it.
+2. Painter is installed to `Program Files\Creaps\Painter` (Windows asks for administrator permission once).
 3. The installer is not code-signed, so Windows SmartScreen may say *“Windows protected your PC”*.
    Click **More info → Run anyway**.
 
@@ -87,7 +87,7 @@ On first start Painter copies the settings of its predecessor *Ressam* (`%APPDAT
 Requirements: .NET 10 SDK; for the installer also `creaps-pack.exe` from the [Creaps Installer](https://github.com/onuravci-github/CreapsInstaller) (next to this repo as `..\CreapsInstaller\Dist\creaps-pack.exe`, or set `CREAPS_PACK` to its path).
 
 - `Build.cmd` — double-click: builds `App\Painter.exe` (works even while Painter is open). Log: `build.log`.
-- `Package.cmd` — double-click: builds the release and `Dist\Painter-0.0.1-Setup.exe` (+ `.sha256`). Log: `package.log`.
+- `Package.cmd` — double-click: builds the release and `Dist\Painter-0.0.3-Setup.exe` (+ `.sha256`). Log: `package.log`.
 
 Or by hand: `dotnet publish Painter.csproj -c Release -o App`.
 
@@ -117,16 +117,16 @@ kolaj yapın, basit 3B nesnelerle oynayın — yerel yapay zekâyla tek tıkla n
 ## Özellikler
 
 - **Boyama:** kalem, fırça, işaret kalemi, sprey, silgi; iki renk (sol / sağ fare tuşu), kova, damlalık.
-- **Katmanlar:** ekle, sırala, gizle, opaklık, birleştir; resimleri sürükleyip katman olarak ekle; saydam tuval.
+- **Katmanlar:** ekle, sırala, gizle, opaklık, birleştir; resimleri sürükleyip katman olarak ekle; saydam tuval. Bir nesneye tıklayınca katmanı seçilir; her nesnenin boyutlandırma ve döndürme tutamaçları var. Yeni şekiller ve 3B nesneler seçili katmana eklenir (istersen kendi katmanlarına).
 - **Seçim:** dikdörtgen, elips, kement, sihirli değnek; taşı, çevir, aynala, yeni katmana kes.
 - **Sihirli seçim (yapay zekâ):** fareyle nesnenin üstüne gel ve tıkla — SAM 2.1 temiz kenarlarla seçer.
 - **Arka planı kaldır (yapay zekâ):** tek tık; yumuşak kenar; geri alınabilir.
 - **Yazı, şekil ve vektör çizimler** sonradan da düzenlenebilir.
-- **3B nesneler:** basit 3B şekiller ekle, döndür, üstüne boya, ışığı oynat.
-- **Kolaj:** hazır şablonlar; fotoğrafları hücrelere bırak, her birini kaydır ve yakınlaştır.
+- **3B nesneler:** gerçek perspektif ve ışıkla basit 3B şekiller ekle; tutamaçlarla taşı, boyutlandır, döndür, üstüne boya, ışığı oynat.
+- **Kolaj:** hazır şablonlar ya da serbest boyut; fotoğrafları hücrelere bırak, her birini kaydır, yakınlaştır ve döndür; istediğin arka plan rengi. Çizim hücrelerin içinde kalır.
 - **Tuval:** kırp, boyutlandır, döndür, yeniden örnekle.
 - **Gezgin'den toplu boyutlandırma:** resimleri seç → sağ tık → *Painter ile yeniden boyutlandır* (yüzde ya da piksel, sığdır / doldur / kenar / esnet, biçim, kalite).
-- **Güvenli:** sınırsız geri al/yinele, otomatik kurtarma dosyası, katmanları koruyan proje dosyası (`.painter`; eski `.resim` projeleri de açılır).
+- **Güvenli:** sınırsız geri al/yinele, otomatik kurtarma dosyası, katmanları koruyan proje dosyası (`.painter`; eski `.resim` projeleri de açılır). Hiçbir dosyanın üzerine sessizce yazılmaz: kaydederken ad ve klasör sorulur, Hızlı kaydet (Ctrl+E) her zaman yeni bir dosya adı seçer.
 - **Bildirimler:** Painter arka plandayken kaydetme, dışa aktarma, toplu boyutlandırma ya da model indirme bitince ekranın sağ altında küçük resimli bir bildirim çıkar. Odağı almaz, tam ekran uygulamalarda ve Rahatsız Etmeyin'de susar, ayarlardan kapatılabilir (ayarlar menüsü → Bildirimler).
 - **Temalar, arayüz boyutu, İngilizce / Türkçe.**
 
@@ -148,8 +148,8 @@ kolaj yapın, basit 3B nesnelerle oynayın — yerel yapay zekâyla tek tıkla n
 
 ## Kurulum
 
-1. [Releases](../../releases) sayfasından `Painter-0.0.1-Setup.exe` dosyasını indirip çalıştırın.
-2. Painter yalnızca sizin kullanıcınıza kurulur (`%LOCALAPPDATA%\Programs\Creaps\Painter`); yönetici izni gerekmez.
+1. [Releases](../../releases) sayfasından `Painter-0.0.3-Setup.exe` dosyasını indirip çalıştırın.
+2. Painter `Program Files\Creaps\Painter` klasörüne kurulur (Windows bir kez yönetici izni ister).
 3. Kurulum dosyası imzasız olduğu için Windows SmartScreen *“Windows bilgisayarınızı korudu”* diyebilir.
    **Ek bilgi → Yine de çalıştır**'a tıklayın.
 
@@ -188,7 +188,7 @@ Modeller `%LOCALAPPDATA%\Creaps\Painter\models` klasörüne kaydedilir.
 Gerekenler: .NET 10 SDK; kurulum dosyası için ayrıca [Creaps Installer](https://github.com/onuravci-github/CreapsInstaller)'ın `creaps-pack.exe` dosyası (bu reponun yanında `..\CreapsInstaller\Dist\creaps-pack.exe` olarak ya da yolu `CREAPS_PACK` ortam değişkeninde).
 
 - `Build.cmd` — çift tıklayın: `App\Painter.exe` üretilir (Painter açıkken bile). Günlük: `build.log`.
-- `Package.cmd` — çift tıklayın: `Dist\Painter-0.0.1-Setup.exe` (+ `.sha256`) üretilir. Günlük: `package.log`.
+- `Package.cmd` — çift tıklayın: `Dist\Painter-0.0.3-Setup.exe` (+ `.sha256`) üretilir. Günlük: `package.log`.
 
 ## Üçüncü parti bileşenler
 

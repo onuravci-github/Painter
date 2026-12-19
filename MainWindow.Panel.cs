@@ -35,9 +35,10 @@ public partial class MainWindow
         bool colors = true;
         if (!IsSelectTool(t)) lastPanelTool = t;
         if (t == TVec || t == TObj) lastShapeTool = t;
+        if (IsDrawTool(t)) lastDrawTool = t;
         t = PanelTool;
-        if (t == TBrush || t == TFill || t == TPick || t == TText) BrushPanel();
-        else if (t == TVec || t == TObj) ShapesPanel();
+        // the draw tools are in the strip on the left; the right panel is the text + shapes panel for all of them
+        if (IsDrawTool(t)) ShapesPanel();
         else if (t == TCanvas) { CanvasPanel(); colors = false; }
         else if (t == TCollage) { CollagePanel(); colors = false; }
         ColorArea.Visibility = colors ? Visibility.Visible : Visibility.Collapsed;
@@ -131,33 +132,7 @@ public partial class MainWindow
     static double ToS(double v, double max) => Math.Pow((v - 1) / (max - 1), 1 / 2.2) * 1000;
     static double FromS(double s, double max) => Math.Round(1 + (max - 1) * Math.Pow(s / 1000, 2.2));
 
-    // ================= brushes =================
-
-    void BrushPanel()
-    {
-        bool fill = View.Tool == TFill;
-        PTitle(fill ? Loc.T("panel.fill") : View.Tool == TPick ? Loc.T("panel.pick") : BrushDefs.Name(TBrush.Kind));
-        var w = Tiles();
-        var grp = new List<ToggleButton>();
-        foreach (var k in BrushDefs.All)
-            Tile(w, Art.Brush(k.ToString()), BrushIcon(k), BrushDefs.Name(k) + (k == BrushKind.Eraser ? " (E)" : ""), View.Tool == TBrush && TBrush.Kind == k, () => SelectBrush(k), grp);
-        Tile(w, Art.Brush("Fill"), "bucket", Loc.T("panel.fill") + " (G)", fill, () => SelectTool(TFill), grp);
-        var tw = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 4, 0) };
-        P(tw);
-        Tile(tw, null, "type", Loc.T("panel.text") + " (T)", View.Tool == TText, () => SelectTool(TText), grp);
-        if (View.Tool == TText) { PTitle(Loc.T("panel.text")); TextBody(); return; }
-        if (fill)
-        {
-            SliderRow(Loc.T("main.tolerance"), 0, 100, Settings.FillTol * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.FillTol = (float)(v / 100));
-            Switch(Loc.T("panel.fill_all"), Settings.FillAll, on => Settings.FillAll = on);
-            return;
-        }
-        if (View.Tool == TPick) return;
-        var kind = TBrush.Kind;
-        SliderRow(Loc.T("panel.brush_size"), 0, 1000, ToS(Settings.Size(kind), 500), v => $"{FromS(v, 500)}px", s => Num(s) is double d ? ToS(Math.Clamp(d, 1, 500), 500) : null,
-            v => { Settings.Sizes[kind.ToString()] = (float)FromS(v, 500); View.Overlay.InvalidateVisual(); });
-        SliderRow(Loc.T("panel.opacity"), 1, 100, Settings.Opacity(kind) * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.Opacities[kind.ToString()] = (float)(v / 100));
-    }
+    // ================= brushes (strip on the left: MainWindow.Top.cs) =================
 
     static string BrushIcon(BrushKind k) => k switch
     {
@@ -167,21 +142,27 @@ public partial class MainWindow
 
     // ================= 2D shapes / vector =================
 
-    /// <summary>Shapes tab: line/curve, 2D shapes and 3D objects in one panel.</summary>
+    /// <summary>The panel on the right of the Draw workspace (always open there): text on top, then lines/curves, 2D shapes and 3D objects, their options.
+    /// The brushes are in the strip on the left; their size / opacity are in the bar on the canvas.</summary>
     void ShapesPanel()
     {
-        bool is3 = View.Tool == TObj;
-        PTitle(is3 ? Obj3DRender.Name(TObj.Kind) : VecRender.Name(TVec.Kind == "curve" ? "curve" : TVec.Kind));
+        bool is3 = View.Tool == TObj, isVec = View.Tool == TVec, isText = View.Tool == TText;
+        PTitle(is3 ? Obj3DRender.Name(TObj.Kind) : isVec ? VecRender.Name(TVec.Kind == "curve" ? "curve" : TVec.Kind) : isText ? Loc.T("panel.text") : Loc.T("panel.text_shapes"));
         var grp = new List<ToggleButton>();
-        Head(Loc.T("panel.lines_curves"), 0);
+        // text: one row at the top (tile + caption)
+        var xw = Tiles();
+        Tile(xw, null, "type", Loc.T("panel.text") + " (T)", isText, () => SelectTool(TText), grp);
+        xw.Children.Add(new TextBlock { Text = Loc.T("panel.text"), FontSize = 12.5, Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 5) });
+        if (isText) { TextBody(); Divider(); }
+        Head(Loc.T("panel.lines_curves"));
         var lw = Tiles();
-        Tile(lw, null, "line", Loc.T("panel.line"), !is3 && TVec.Kind == "line", () => { TVec.Kind = "line"; SelectTool(TVec); }, grp);
+        Tile(lw, null, "line", Loc.T("panel.line"), isVec && TVec.Kind == "line", () => { TVec.Kind = "line"; SelectTool(TVec); }, grp);
         foreach (var n in new[] { 1, 2, 3 })
-            Tile(lw, null, "curve" + n, (n == 1 ? Loc.T("panel.curve_one") : Loc.F("panel.curve_n", n)), !is3 && TVec.Kind == "curve" && TVec.CurvePoints == n, () => { TVec.Kind = "curve"; TVec.CurvePoints = n; SelectTool(TVec); }, grp);
+            Tile(lw, null, "curve" + n, (n == 1 ? Loc.T("panel.curve_one") : Loc.F("panel.curve_n", n)), isVec && TVec.Kind == "curve" && TVec.CurvePoints == n, () => { TVec.Kind = "curve"; TVec.CurvePoints = n; SelectTool(TVec); }, grp);
         Head(Loc.T("panel.shapes_2d"));
         var sw = Tiles();
         foreach (var k in VecRender.Shapes)
-            Tile(sw, null, "s_" + k, VecRender.Name(k), !is3 && TVec.Kind == k, () => { TVec.Kind = k; SelectTool(TVec); }, grp);
+            Tile(sw, null, "s_" + k, VecRender.Name(k), isVec && TVec.Kind == k, () => { TVec.Kind = k; SelectTool(TVec); }, grp);
         Head(Loc.T("panel.objects_3d"));
         var tw = Tiles();
         foreach (var k in Obj3DRender.Kinds)
@@ -199,12 +180,18 @@ public partial class MainWindow
             Head(Loc.T("panel.light"));
             P(LightPad());
             textColorHook = () => { var L = Doc.Active; if (L?.Obj3D != null && L.Obj3D.Color != Color) Obj3DTool.Restyle(Doc, L, Color, L.Obj3D.Gloss); };
-            return;
         }
-        Switch(Loc.T("panel.shape_fill"), Settings.ShapeFill, on => { Settings.ShapeFill = on; RestyleVec(); });
-        Switch(Loc.T("panel.stroke"), Settings.ShapeStroke, on => { Settings.ShapeStroke = on; RestyleVec(); });
-        SliderRow(Loc.T("panel.line_width"), 1, 80, Settings.ShapeWidth, v => $"{Math.Round(v)}px", Num, v => { Settings.ShapeWidth = (float)Math.Round(v); RestyleVecLater(); });
-        textColorHook = RestyleVec;
+        else
+        {
+            Switch(Loc.T("panel.shape_fill"), Settings.ShapeFill, on => { Settings.ShapeFill = on; if (isVec) RestyleVec(); });
+            Switch(Loc.T("panel.stroke"), Settings.ShapeStroke, on => { Settings.ShapeStroke = on; if (isVec) RestyleVec(); });
+            SliderRow(Loc.T("panel.line_width"), 1, 80, Settings.ShapeWidth, v => $"{Math.Round(v)}px", Num, v => { Settings.ShapeWidth = (float)Math.Round(v); if (isVec) RestyleVecLater(); });
+            if (isVec) textColorHook = RestyleVec;
+        }
+        // where new shapes, lines and 3D objects go: their own layer, or the selected layer
+        var own = new ToggleButton { Style = U.S("Chip"), Content = Loc.T("panel.objects_new_layer"), ToolTip = Loc.T("panel.objects_new_layer_tip"), IsChecked = Settings.ObjectsOnNewLayer, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0) };
+        own.Click += (s, e) => { Settings.ObjectsOnNewLayer = own.IsChecked == true; Settings.Save(); };
+        P(own);
     }
 
     void ShapePanel()
@@ -516,20 +503,114 @@ public partial class MainWindow
         Wide("image", Loc.T("panel.add_photos"), () => PickCollagePhotos(-1), true);
         SliderRow(Loc.T("panel.gap"), 0, 120, col.Gap, v => $"{Math.Round(v)}px", Num, v => CollageLive(c => c.Gap = (float)Math.Round(v)));
         SliderRow(Loc.T("panel.corner_radius"), 0, 200, col.Radius, v => $"{Math.Round(v)}px", Num, v => CollageLive(c => c.Radius = (float)Math.Round(v)));
+        PhotoSection(col);
         Head(Loc.T("panel.background"));
         var bw = Tiles();
+        bool fixedBg = false;
         foreach (var h in CollageBgs)
         {
             var c = SKColor.Parse(h);
             bool on = col.Bg == c;
+            fixedBg |= on;
             var b = new Border { Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, Background = U.B(h), BorderBrush = on ? U.Accent : U.Line, BorderThickness = new Thickness(on ? 3 : 1) };
             b.MouseLeftButtonUp += (s, e) => { CollageOps.Change(Doc, Loc.T("panel.undo_collage_bg"), () => Doc.Collage.Bg = c); BuildOptions(); };
             bw.Children.Add(b);
         }
+        // pick your own color: the app's color picker; the swatch shows the custom color while it is in use
+        var own = new Border
+        {
+            Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.collage_bg_custom"),
+            Background = fixedBg ? U.BtnBg : new SolidColorBrush(System.Windows.Media.Color.FromRgb(col.Bg.Red, col.Bg.Green, col.Bg.Blue)),
+            BorderBrush = fixedBg ? U.Line : U.Accent, BorderThickness = new Thickness(fixedBg ? 1 : 3)
+        };
+        var plus = Icons.Get("plus", 16);
+        if (fixedBg) own.Child = new ContentControl { Content = plus, Foreground = U.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Focusable = false, IsHitTestVisible = false };
+        own.MouseLeftButtonUp += (s, e) => OpenCollageColor(own);
+        bw.Children.Add(own);
         Head(Loc.T("panel.size"));
         var sizes = new (string n, int w, int h)[] { (Loc.T("panel.square"), 2000, 2000), ("4:5", 1600, 2000), ("3:2", 2400, 1600), ("9:16", 1080, 1920) };
         int cur = Array.FindIndex(sizes, s => s.w == Doc.W && s.h == Doc.H);
-        P(U.Chips(sizes.Select(s => s.n).ToArray(), cur, i => { var (_, sw, sh) = sizes[i]; CollageOps.Change(Doc, Loc.T("panel.undo_collage_size"), () => { Doc.W = sw; Doc.H = sh; }); View.Fit(); }));
+        bool free = collageFreeSize || cur < 0;
+        var names = sizes.Select(s => s.n).Append(Loc.T("panel.ratio_free")).ToArray();
+        P(U.Chips(names, free ? sizes.Length : cur, i =>
+        {
+            if (i == sizes.Length) { collageFreeSize = true; BuildOptions(); return; }
+            collageFreeSize = false;
+            var (_, sw, sh) = sizes[i];
+            CollageOps.Change(Doc, Loc.T("panel.undo_collage_size"), () => { Doc.W = sw; Doc.H = sh; });
+            View.Fit(); BuildOptions();
+        }));
+        if (free) CollageFreeSize();
+    }
+
+    bool collageFreeSize;
+    ColorPopup collageColorPop;
+
+    /// <summary>Custom collage background: live while picking, one undo step.</summary>
+    void OpenCollageColor(UIElement target)
+    {
+        if (Doc.Collage == null) return;
+        collageColorPop ??= new ColorPopup();
+        collageColorPop.Changed -= CollageColorChanged; collageColorPop.Changed += CollageColorChanged;
+        collageColorPop.Closed -= CollageColorClosed; collageColorPop.Closed += CollageColorClosed;
+        collageColorPop.Open(target, Doc.Collage.Bg);
+    }
+
+    void CollageColorChanged(SKColor c) => SetCollageBg(c);
+    void CollageColorClosed(SKColor c) { CollageLiveCommit(null, EventArgs.Empty); BuildOptions(); }
+
+    /// <summary>Sets the collage background (a live change: becomes one undo step).</summary>
+    internal void SetCollageBg(SKColor c) { if (Doc.Collage != null && Doc.Collage.Bg != c) CollageLive(col => col.Bg = c.WithAlpha(255)); }
+
+    // test hooks (Tests\StepsD.cs)
+    internal void TestCollageFree(bool on) { collageFreeSize = on; BuildOptions(); }
+    internal void TestCollageBg(SKColor c) { SetCollageBg(c); CollageLiveCommit(null, EventArgs.Empty); BuildOptions(); }
+
+    /// <summary>"Free" collage size: width / height fields + apply.</summary>
+    void CollageFreeSize()
+    {
+        var g = new Grid { Margin = new Thickness(0, 4, 8, 0) };
+        g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) }); g.ColumnDefinitions.Add(new ColumnDefinition());
+        var wb = new TextBox { Text = Doc.W.ToString() };
+        var hb = new TextBox { Text = Doc.H.ToString() };
+        var lw = Labeled(Loc.T("panel.width"), wb);
+        var lh = Labeled(Loc.T("panel.height"), hb);
+        Grid.SetColumn(lh, 2);
+        g.Children.Add(lw); g.Children.Add(lh);
+        P(g);
+        void Apply()
+        {
+            if (!int.TryParse(wb.Text.Trim(), out var w) || !int.TryParse(hb.Text.Trim(), out var h) || w < 100 || h < 100 || w > 10000 || h > 10000) { Toast(Loc.F("panel.collage_size_range", 100, 10000)); return; }
+            ApplyCollageSize(w, h);
+        }
+        foreach (var tb in new[] { wb, hb }) tb.KeyDown += (s, e) => { if (e.Key == Key.Enter) { Apply(); e.Handled = true; } };
+        var b = Wide("check", Loc.T("panel.apply"), Apply, true);
+        b.Margin = new Thickness(0, 10, 8, 0);
+    }
+
+    /// <summary>Changes the collage's size (an undo step); the cells keep their layout.</summary>
+    internal void ApplyCollageSize(int w, int h)
+    {
+        if (Doc.Collage == null || (w == Doc.W && h == Doc.H)) return;
+        CollageOps.Change(Doc, Loc.T("panel.undo_collage_size"), () => { Doc.W = w; Doc.H = h; });
+        View.Fit(); BuildOptions();
+    }
+
+    /// <summary>The selected cell's photo: zoom and rotation (also with the handles on the canvas), reset.</summary>
+    void PhotoSection(Collage col)
+    {
+        var c = TCollage.SelCell;
+        if (c == null) return;
+        Head(Loc.T("panel.collage_photo"));
+        SliderRow(Loc.T("panel.collage_zoom"), 100, 600, c.Zoom * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => CollageLive(_ => c.Zoom = (float)(v / 100)));
+        SliderRow(Loc.T("panel.collage_rotation"), -180, 180, c.Rot, v => $"{Math.Round(v)}°", s => Num(s.Replace("-", "")) is double d ? (s.TrimStart().StartsWith("-") ? -d : d) : null, v => CollageLive(_ => c.Rot = CollageTool.NormDeg((float)Math.Round(v))));
+        var w = Tiles(); w.Margin = new Thickness(0, 10, 0, 0);
+        Action(w, "rotccw", Loc.T("panel.rot_left"), () => { TCollage.SetPhoto(Loc.T("tool.collage_rotate"), x => x.Rot = CollageTool.NormDeg(x.Rot - 90)); BuildOptions(); });
+        Action(w, "rotcw", Loc.T("panel.rot_right"), () => { TCollage.SetPhoto(Loc.T("tool.collage_rotate"), x => x.Rot = CollageTool.NormDeg(x.Rot + 90)); BuildOptions(); });
+        var reset = new Button { Style = U.S("FlatBtn"), Content = U.IconText("reset", Loc.T("panel.collage_reset_photo"), 16), Padding = new Thickness(10, 5, 12, 5), Height = 42, Margin = new Thickness(4, 0, 0, 5), VerticalAlignment = VerticalAlignment.Top };
+        reset.Click += (s, e) => { TCollage.SetPhoto(Loc.T("panel.collage_reset_photo"), x => { x.Zoom = 1; x.Pan = default; x.Rot = 0; }); BuildOptions(); };
+        w.Children.Add(reset);
+        P(new TextBlock { Text = Loc.T("panel.collage_photo_help"), Foreground = U.Sub, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 8, 0) });
     }
 
     FrameworkElement TemplateIcon(int t, double size)

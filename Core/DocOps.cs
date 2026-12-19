@@ -62,9 +62,10 @@ public static unsafe class DocOps
 
     // ================= layers =================
 
-    public static string NextName(Doc d)
+    /// <summary>"Layer N" that isn't used yet; skip: layers that don't count (e.g. one about to be removed).</summary>
+    public static string NextName(Doc d, int skip = 0)
     {
-        int n = d.Layers.Count + 1;
+        int n = Math.Max(1, d.Layers.Count + 1 - skip);
         while (d.Layers.Any(l => l.Name == Loc.F("doc.layer_n", n))) n++;
         return Loc.F("doc.layer_n", n);
     }
@@ -284,13 +285,22 @@ public static unsafe class DocOps
     {
         var L = d.Active; var c = ContentCenter(L);
         SetProp(d, horizontal ? Loc.T("undo.flip_h") : Loc.T("undo.flip_v"), () =>
-            L.Xf = Mul(L.Xf, SKMatrix.CreateScale(horizontal ? -1 : 1, horizontal ? 1 : -1, c.X, c.Y)));
+            XfKeepVector(d, L, Mul(L.Xf, SKMatrix.CreateScale(horizontal ? -1 : 1, horizontal ? 1 : -1, c.X, c.Y))));
     }
 
     public static void RotateLayer(Doc d, float deg)
     {
         var L = d.Active; var c = ContentCenter(L);
-        SetProp(d, Loc.T("undo.rotate"), () => L.Xf = Mul(L.Xf, SKMatrix.CreateRotationDegrees(deg, c.X, c.Y)));
+        SetProp(d, Loc.T("undo.rotate"), () => XfKeepVector(d, L, Mul(L.Xf, SKMatrix.CreateRotationDegrees(deg, c.X, c.Y))));
+    }
+
+    /// <summary>Sets the layer transform; a vector layer is redrawn from its transformed points instead, so it stays editable
+    /// (if the change can be expressed that way).</summary>
+    static void XfKeepVector(Doc d, Layer L, SKMatrix nx)
+    {
+        var v = VectorTool.Live(L);
+        if (v != null && L.Xf.TryInvert(out var inv) && VectorTool.Transform(v, Mul(nx, inv)) is VecInfo nv) { VectorTool.Redraw(d, L, nv, L.Bmp); return; }
+        L.Xf = nx;
     }
 
     public static void CenterLayer(Doc d)
@@ -306,7 +316,7 @@ public static unsafe class DocOps
         if (b.IsEmpty) return;
         float s = fill ? Math.Max(d.W / b.Width, d.H / b.Height) : Math.Min(d.W / b.Width, d.H / b.Height);
         SetProp(d, Loc.T("undo.fit_canvas"), () =>
-            L.Xf = Mul(T(d.W / 2f, d.H / 2f), Mul(SKMatrix.CreateScale(s, s), Mul(T(-b.MidX, -b.MidY), L.Xf))));
+            XfKeepVector(d, L, Mul(T(d.W / 2f, d.H / 2f), Mul(SKMatrix.CreateScale(s, s), Mul(T(-b.MidX, -b.MidY), L.Xf)))));
     }
 
     public static void ResetLayer(Doc d)
@@ -315,6 +325,8 @@ public static unsafe class DocOps
         var b = L.ContentDocBounds();
         SetProp(d, Loc.T("undo.reset_transform"), () =>
         {
+            // a rotated shape: back to upright (it stays editable)
+            if (VectorTool.Live(L) is VecInfo v && v.Rot != 0) { VectorTool.Redraw(d, L, v with { Rot = 0 }, L.Bmp); return; }
             var cb = L.ContentBounds(); var lr = cb.IsEmpty ? L.LocalRect : Pix.F(cb);
             L.Xf = T(MathF.Round(b.MidX - lr.MidX), MathF.Round(b.MidY - lr.MidY));
         });
@@ -565,18 +577,69 @@ public static unsafe class DocOps
         d.NotifyAll();
     }
 
-    /// <summary>Topmost layer at the point clicked with the move tool.</summary>
-    public static Layer PickLayer(Doc d, SKPoint pt)
+    /// <summary>
+    /// Topmost layer at the point clicked with the move tool: a pixel drawn there (alpha), the box of a text layer
+    /// or the frame of a moved piece. Hidden layers and the background don't count. r: extra radius (document px) for thin lines.
+    /// </summary>
+    public static Layer PickLayer(Doc d, SKPoint pt, int r = 0)
     {
         for (int i = d.Layers.Count - 1; i >= 0; i--)
         {
             var L = d.Layers[i];
-            if (!L.Visible || L.IsBackground) continue;
+            if (!L.Visible || L.IsBackground || L.EditHidden || L.Bmp == null || L.Opacity <= 0.02f) continue;
             if (!L.Xf.TryInvert(out var inv)) continue;
             var q = inv.MapPoint(pt);
-            if (Pix.AlphaAt(L.Bmp, (int)MathF.Floor(q.X), (int)MathF.Floor(q.Y)) > 20) return L;
+            if (L.Text != null) { if (L.LocalRect.Contains(q)) return L; continue; }
+            if (L.FloatOf != null && L.FloatBox is SKRect fb) { if (fb.Contains(q)) return L; continue; }
+            int cx = (int)MathF.Floor(q.X), cy = (int)MathF.Floor(q.Y);
+            int rr = L.Vec != null && VecRender.IsLine(L.Vec.Kind) ? Math.Max(0, (int)MathF.Ceiling(r / Math.Max(1e-3f, L.Scale))) : 0;
+            if (cx < -rr || cy < -rr || cx >= L.Bmp.Width + rr || cy >= L.Bmp.Height + rr) continue;
+            for (int y = cy - rr; y <= cy + rr; y++)
+                for (int x = cx - rr; x <= cx + rr; x++)
+                    if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= rr * rr && Pix.AlphaAt(L.Bmp, x, y) > 20) return L;
         }
         return null;
+    }
+
+    // ================= objects onto the selected layer =================
+
+    /// <summary>Can a finished shape/line/text be drawn into this layer's pixels? (Visible, plain raster: not text/3D/vector,
+    /// not a moved piece, not a collage cell.)</summary>
+    public static bool CanTakeDrawing(Doc d, Layer t) =>
+        t != null && d.Layers.Contains(t) && t.Visible && !t.EditHidden && t.Bmp != null && t.Text == null && t.Obj3D == null && t.Vec == null
+        && t.FloatOf == null && (d.Collage == null || !d.Collage.Cells.Any(c => c.L == t));
+
+    /// <summary>Draws layer src into the pixels of target (enlarging target if needed; the background stays canvas-sized),
+    /// removes src and makes target active. No undo is recorded here.</summary>
+    public static bool MergeInto(Doc d, Layer src, Layer target)
+    {
+        if (!target.Xf.TryInvert(out var inv)) return false;
+        var m = Mul(inv, src.Xf); // src pixel → target pixel
+        var cur = new SKRectI(0, 0, target.Bmp.Width, target.Bmp.Height);
+        var need = Pix.Out(m.MapRect(src.LocalRect));
+        var nr = target.IsBackground ? cur : SKRectI.Union(cur, need);
+        if (nr.Width > 16384 || nr.Height > 16384) nr = SKRectI.Intersect(nr, SKRectI.Inflate(cur, 8192 - cur.Width / 2, 8192 - cur.Height / 2));
+        var nb = Pix.New(nr.Width, nr.Height);
+        Pix.Copy(target.Bmp, cur, nb, -nr.Left, -nr.Top);
+        using (var c = new SKCanvas(nb))
+        using (var p = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium, Color = SKColors.White.WithAlpha((byte)Math.Clamp(src.Opacity * 255, 0, 255)) })
+        {
+            // in a collage, objects drawn onto a layer stay inside the cells (not on the frame/gaps)
+            if (d.Collage != null && CollageOps.DrawClip(d) is SKPath clip)
+            {
+                c.SetMatrix(Mul(T(-nr.Left, -nr.Top), inv));
+                c.ClipPath(clip, SKClipOperation.Intersect, true);
+                if (!ReferenceEquals(clip, d.Sel)) clip.Dispose();
+            }
+            c.SetMatrix(Mul(T(-nr.Left, -nr.Top), m));
+            c.DrawBitmap(src.Bmp, 0, 0, p);
+        }
+        target.Bmp = nb;
+        target.Xf = Mul(target.Xf, T(nr.Left, nr.Top));
+        target.TouchAll();
+        d.Layers.Remove(src);
+        d.Active = target;
+        return true;
     }
 
     // ================= fill =================
@@ -585,11 +648,11 @@ public static unsafe class DocOps
     {
         int sx = (int)MathF.Floor(pt.X), sy = (int)MathF.Floor(pt.Y);
         if (sx < 0 || sy < 0 || sx >= d.W || sy >= d.H) return false;
-        if (d.Sel != null && !d.Sel.Contains(pt.X, pt.Y)) return false;
+        var sel = CollageOps.DrawClip(d); // the selection; in a collage also only the cells
+        if (sel != null && !sel.Contains(pt.X, pt.Y)) return false;
         using var src = sampleAll ? Render.Flatten(d) : Render.Flatten(d, null, d.Active);
         using var mask = FloodMask(src, sx, sy, (int)(Math.Clamp(tolerance, 0, 1) * 255), out var bounds);
         if (bounds.IsEmpty) return false;
-        var sel = d.Sel;
         return PixelEdit(d, d.Active, Pix.F(SKRectI.Inflate(bounds, 1, 1)), Loc.T("undo.fill"), c =>
         {
             if (sel != null) c.ClipPath(sel, SKClipOperation.Intersect, true);
@@ -660,5 +723,61 @@ public static unsafe class DocOps
         }
         bounds = new SKRectI(x0, y0, x1 + 1, y1 + 1);
         return mask;
+    }
+}
+
+/// <summary>
+/// A shape/line/text that goes onto the selected layer (Settings.ObjectsOnNewLayer off): while it is being created/edited it is a
+/// temporary editable layer above the target; when finished it is drawn into the target's pixels. If nothing else was recorded
+/// in between, its whole history (create + edits + merge) becomes a single undo step.
+/// </summary>
+public sealed class PendingObject
+{
+    public Doc D;           // document (null: nothing pending)
+    public Layer L;         // the temporary object layer (null until it exists)
+    public Layer Target;    // the layer that was selected when it was started
+    DocState before;        // state before the object was started
+    long baseId;            // undo id before the object was started
+    readonly HashSet<long> ids = new();
+
+    public bool Waiting => D != null;
+    public bool Is(Layer l) => D != null && l != null && L == l;
+
+    public void Begin(Doc d, Layer target, DocState stateBefore)
+    {
+        D = d; Target = target; before = stateBefore; baseId = d.Undo.CurrentId; L = null; ids.Clear();
+    }
+
+    /// <summary>The undo step just recorded belongs to the object.</summary>
+    public void Track() { if (D != null && D.Undo.CurrentId != 0) ids.Add(D.Undo.CurrentId); }
+
+    public void Reset() { D = null; L = null; Target = null; before = null; ids.Clear(); }
+
+    /// <summary>
+    /// Draws the object into its target (or a new plain layer if the target can't take it) and records the undo step.
+    /// own: also counts recorded steps with this name as the object's own. Returns the message to show (or null).
+    /// </summary>
+    public string Finish(string name, Func<string, bool> own = null)
+    {
+        var d = D; var l = L; var tgt = Target; var b0 = before; long bid = baseId; var mine = new HashSet<long>(ids);
+        Reset();
+        if (d == null || l == null || !d.Layers.Contains(l)) return null;
+        bool exists = tgt != null && tgt != l && d.Layers.Contains(tgt);
+        bool ok = exists && DocOps.CanTakeDrawing(d, tgt);
+        string msg = !exists || ok ? null : !tgt.Visible ? Loc.F("b.obj_layer_hidden", tgt.Name) : Loc.F("b.obj_layer_cant", tgt.Name);
+        var stateBefore = d.Capture();
+        if (!ok)
+        {
+            tgt = new Layer { Name = DocOps.NextName(d, 1), Bmp = Pix.New(d.W, d.H) };
+            d.Layers.Insert(d.Layers.IndexOf(l), tgt);
+        }
+        if (!DocOps.MergeInto(d, l, tgt)) { d.Restore(stateBefore); return null; }
+        var after = d.Capture();
+        var tail = d.Undo.StepsAfter(bid);
+        bool collapse = b0 != null && tail.Count > 0 && tail.All(s => mine.Contains(s.Id) || (own != null && own(s.Name)));
+        if (collapse) d.Undo.ReplaceAfter(bid, new StateStep(name, b0, after));
+        else d.Undo.Push(new StateStep(Loc.T("b.undo_merge_object"), stateBefore, after));
+        d.NotifyAll();
+        return msg;
     }
 }

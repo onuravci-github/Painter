@@ -35,17 +35,28 @@
         </Border>
 
         <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+
+            <!-- draw tools: a vertical strip on the left of the canvas (brushes, eraser, fill, eyedropper) -->
+            <Border x:Name="DrawStrip" Background="{DynamicResource C.Panel}" BorderBrush="{DynamicResource C.Line}" BorderThickness="0,0,1,0" Panel.ZIndex="1">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <StackPanel x:Name="DrawRow" Margin="8,10,4,6"/>
+                </ScrollViewer>
+            </Border>
 
             <!-- canvas -->
-            <Grid x:Name="CanvasHost" ClipToBounds="True" Background="{DynamicResource C.Area}">
+            <Grid x:Name="CanvasHost" Grid.Column="1" ClipToBounds="True" Background="{DynamicResource C.Area}">
                 <local:CanvasView x:Name="View"/>
                 <local:OverlayView x:Name="Over"/>
                 <Canvas x:Name="FloatLayer"/>
 
-                <!-- built-in selection bar (top left): move, selection types, magic select, selection actions -->
+                <!-- built-in selection bar (top left): move, selection types, magic select; the active draw tool's options (size, opacity, tolerance) -->
                 <Border x:Name="SelBar" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,12,0,0"
                         CornerRadius="12" Padding="5,4" BorderThickness="1" BorderBrush="{DynamicResource C.Line}">
-                    <StackPanel x:Name="SelRow" Orientation="Horizontal"/>
+                    <WrapPanel x:Name="SelRow" Orientation="Horizontal"/>
                 </Border>
 
                 <!-- selection / layer actions: a separate bar floating just below the selected area -->

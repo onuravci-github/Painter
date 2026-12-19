@@ -353,12 +353,12 @@ public partial class MainWindow : Window
                 case Key.Z: Doc.Undo.Undo(); AfterUndo(); break;
                 case Key.Y: Doc.Undo.Redo(); AfterUndo(); break;
                 case Key.N when shift: DocOps.AddLayer(Doc); break;
-                case Key.N: ShowFilePage(); break;
+                case Key.N: ShowNewDialog(); break;
                 case Key.O: OpenDialog(); break;
                 case Key.S when shift: _ = SaveAs(); break;
                 case Key.S: _ = Save(); break;
                 case Key.E when shift: ExportDialog(); break;
-                case Key.E: QuickExport(".png"); break;
+                case Key.E: QuickSave(); break;
                 case Key.C: CopySel(); break;
                 case Key.X: CutSel(); break;
                 case Key.V: Paste(); break;

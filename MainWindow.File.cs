@@ -59,15 +59,65 @@ public partial class MainWindow
     }
 
     // ===================== save =====================
+    // Rule: a file is never replaced without the user knowing. Dialogs ask before replacing (OverwritePrompt),
+    // Quick save always picks a new name, and saving over an opened picture asks once.
 
     /// <summary>Before saving, drop the floating (moved) piece into place (otherwise it stays a separate layer in the file).</summary>
     void PlaceFloat() { if (FloatOps.Commit(Doc)) View.InvalidateAll(); }
 
+    /// <summary>Tests: stands in for the save dialog. (initial folder, suggested name, extension without dot) → chosen path, or null = cancelled.</summary>
+    public Func<string, string, string, string> SaveDialogHook;
+    /// <summary>Tests: how many times a save dialog was asked for.</summary>
+    public int SaveDialogCount;
+    /// <summary>The opened picture file the user agreed to replace with Ctrl+S.</summary>
+    string replaceConfirmed;
+
+    /// <summary>The save dialog (or the test hook). Returns the chosen path or null. The dialog itself asks before replacing a file.</summary>
+    string PickSavePath(string initialDir, string name, string filter, int filterIndex, string ext)
+    {
+        SaveDialogCount++;
+        if (SaveDialogHook != null) return SaveDialogHook(initialDir, name, ext);
+        var dlg = new SaveFileDialog { Filter = filter, FilterIndex = filterIndex, FileName = name, AddExtension = true, DefaultExt = ext, OverwritePrompt = true };
+        if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) dlg.InitialDirectory = initialDir;
+        return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+    }
+
+    static readonly string[] ExportExts = { ".png", ".jpg", ".webp", ".bmp" };
+    static string ExportFilter => Loc.T("file.png_keeps") + " (*.png)|*.png|JPEG (*.jpg)|*.jpg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp";
+    static string NormExt(string ext) { ext = (ext ?? ".png").ToLowerInvariant(); if (ext == ".jpeg") ext = ".jpg"; return Array.IndexOf(ExportExts, ext) >= 0 ? ext : ".png"; }
+    string LastExportExt => NormExt(Settings.LastExportExt);
+
+    /// <summary>Where pictures are exported: the last folder used, else next to the open file, else Pictures.</summary>
+    public string ExportDir
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(Settings.LastExportDir) && Directory.Exists(Settings.LastExportDir)) return Settings.LastExportDir;
+            if (Doc.FilePath != null && System.IO.Path.GetDirectoryName(Doc.FilePath) is string d && Directory.Exists(d)) return d;
+            return Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        }
+    }
+
+    void RememberExport(string path)
+    {
+        Settings.LastExportDir = System.IO.Path.GetDirectoryName(path);
+        var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        if (Array.IndexOf(ExportExts, NormExt(ext)) >= 0 && ext != "") Settings.LastExportExt = NormExt(ext);
+        Settings.Save();
+    }
+
+    /// <summary>"name.png", or "name (2).png", "name (3).png"… — the first that doesn't exist yet.</summary>
+    public static string UniquePath(string dir, string name, string ext)
+    {
+        var p = System.IO.Path.Combine(dir, name + ext);
+        for (int i = 2; File.Exists(p); i++) p = System.IO.Path.Combine(dir, $"{name} ({i}){ext}");
+        return p;
+    }
+
     public async Task<bool> Save()
     {
         PlaceFloat();
-        if (Doc.FilePath == null) return await SaveProject();
-        if (FileIO.IsProject(Doc.FilePath)) return SaveProjectTo(Doc.FilePath);
+        if (Doc.FilePath == null || FileIO.IsProject(Doc.FilePath)) return await SaveProject();
         // image file (png/jpg…)
         if (Doc.Layers.Count > 1)
         {
@@ -77,6 +127,15 @@ public partial class MainWindow
             if (r == 2) return false;
             if (r == 0) return await SaveAs(FileIO.ProjectExt);
         }
+        // replacing the opened picture: ask once per file
+        if (File.Exists(Doc.FilePath) && !string.Equals(replaceConfirmed, Doc.FilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            int r = await Ask(Loc.T("file.replace_title"), Loc.F("file.replace_msg", System.IO.Path.GetFileName(Doc.FilePath), System.IO.Path.GetDirectoryName(Doc.FilePath)),
+                Loc.T("file.replace"), Loc.T("file.save_copy"), Loc.T("common.cancel"));
+            if (r == 2) return false;
+            if (r == 1) return SaveImageDialog(System.IO.Path.GetExtension(Doc.FilePath));
+            replaceConfirmed = Doc.FilePath;
+        }
         return ExportTo(Doc.FilePath, true);
     }
 
@@ -84,23 +143,22 @@ public partial class MainWindow
     {
         PlaceFloat();
         await Task.Yield();
-        string baseName = ProjectName;
-        var dlg = new SaveFileDialog
-        {
-            Filter = Loc.T("file.filter_project_layers") + " (*.painter)|*.painter|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|WebP (*.webp)|*.webp",
-            FileName = baseName, AddExtension = true
-        };
+        int index = 1;
         if (preferExt == null && Doc.FilePath != null && !FileIO.IsProject(Doc.FilePath))
         {
             var ext = System.IO.Path.GetExtension(Doc.FilePath).ToLowerInvariant();
-            dlg.FilterIndex = ext == ".png" ? 2 : ext is ".jpg" or ".jpeg" ? 3 : ext == ".webp" ? 4 : 1;
-            if (Doc.Layers.Count > 1) dlg.FilterIndex = 1;
+            index = ext == ".png" ? 2 : ext is ".jpg" or ".jpeg" ? 3 : ext == ".webp" ? 4 : 1;
+            if (Doc.Layers.Count > 1) index = 1;
         }
-        if (Doc.FilePath != null) dlg.InitialDirectory = System.IO.Path.GetDirectoryName(Doc.FilePath);
-        if (dlg.ShowDialog(this) != true) return false;
-        var path = dlg.FileName;
+        string dir = Doc.FilePath != null ? System.IO.Path.GetDirectoryName(Doc.FilePath) : ProjectsDir;
+        var path = PickSavePath(dir, ProjectName,
+            Loc.T("file.filter_project_layers") + " (*.painter)|*.painter|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|WebP (*.webp)|*.webp",
+            index, new[] { "painter", "png", "jpg", "webp" }[index - 1]);
+        if (path == null) return false;
         if (FileIO.IsProject(path)) return SaveProjectTo(path);
-        return ExportTo(path, true);
+        if (!ExportTo(path, true)) return false;
+        replaceConfirmed = path; // chosen in the dialog (which asked before replacing)
+        return true;
     }
 
     internal bool SaveProjectTo(string path)
@@ -143,26 +201,48 @@ public partial class MainWindow
         finally { Mouse.OverrideCursor = null; }
     }
 
-    public void ExportDialog()
+    /// <summary>Save PNG… / Save JPG… / Other format…: the save dialog with a name and folder (it asks before replacing a file).</summary>
+    public bool SaveImageDialog(string ext = null)
     {
-        string baseName = Doc.FilePath != null ? System.IO.Path.GetFileNameWithoutExtension(Doc.FilePath) : Loc.T("file.default_export_name");
-        var dlg = new SaveFileDialog { Filter = Loc.T("file.png_keeps") + " (*.png)|*.png|JPEG (*.jpg)|*.jpg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp", FileName = baseName, AddExtension = true };
-        if (Doc.FilePath != null) dlg.InitialDirectory = System.IO.Path.GetDirectoryName(Doc.FilePath);
-        if (dlg.ShowDialog(this) != true) return;
-        ExportTo(dlg.FileName, false);
+        ext = ext == null ? LastExportExt : NormExt(ext);
+        var path = PickSavePath(ExportDir, SafeName(ProjectName), ExportFilter, Array.IndexOf(ExportExts, ext) + 1, ext.TrimStart('.'));
+        if (path == null) return false;
+        if (!ExportTo(path, false)) return false;
+        RememberExport(path);
+        return true;
+    }
+
+    public void ExportDialog() => SaveImageDialog(null);
+
+    /// <summary>Quick save: no questions, into the last used folder, always under a new name ("Name (2).png") — never replaces a file.</summary>
+    public string QuickSave(string ext = null)
+    {
+        ext = ext == null ? LastExportExt : NormExt(ext);
+        string path;
+        try
+        {
+            var dir = ExportDir;
+            Directory.CreateDirectory(dir);
+            path = UniquePath(dir, SafeName(ProjectName), ext);
+        }
+        catch (Exception ex) { Toast(Loc.F("file.save_failed", ex.Message), seconds: 5); return null; }
+        if (!ExportTo(path, false)) return null;
+        RememberExport(path);
+        return path;
     }
 
     void ExportLayer(Layer L)
     {
-        var dlg = new SaveFileDialog { Filter = "PNG (*.png)|*.png", FileName = L.Name, AddExtension = true };
-        if (dlg.ShowDialog(this) != true) return;
+        var cb = L.ContentBounds();
+        if (cb.IsEmpty) { Toast(Loc.T("file.layer_empty")); return; }
+        var path = PickSavePath(ExportDir, SafeName(L.Name), "PNG (*.png)|*.png", 1, "png");
+        if (path == null) return;
         try
         {
-            var cb = L.ContentBounds();
-            if (cb.IsEmpty) { Toast(Loc.T("file.layer_empty")); return; }
             using var b = Pix.Extract(L.Bmp, cb);
-            Pix.Save(b, dlg.FileName);
-            NotifySaved(dlg.FileName, false, PaintNotice.ThumbOf(b), b.Width, b.Height);
+            Pix.Save(b, path);
+            RememberExport(path);
+            NotifySaved(path, false, PaintNotice.ThumbOf(b), b.Width, b.Height);
         }
         catch (Exception ex) { Toast(Loc.F("file.save_failed", ex.Message), seconds: 5); }
     }
@@ -265,17 +345,63 @@ public partial class MainWindow
 
     // ===================== File page =====================
 
+    int filePageGen;
+    bool filePageClosing;
+    /// <summary>The file page is shown (and not on its way out).</summary>
+    public bool FilePageOpen => FilePage.Visibility == Visibility.Visible && !filePageClosing;
+    /// <summary>Tests: null = follow Windows' animation setting, false = never animate.</summary>
+    public bool? FilePageMotion;
+    bool PageMotion => FilePageMotion ?? SystemParameters.ClientAreaAnimation;
+    const double PageSlide = 14;
+
+    TranslateTransform FilePageShift()
+    {
+        if (FilePage.RenderTransform is not TranslateTransform t || t.IsFrozen) FilePage.RenderTransform = t = new TranslateTransform();
+        return t;
+    }
+
     public void ShowFilePage()
     {
         if (View.V3.Visible) Toggle3D();
+        ++filePageGen;
+        bool wasShown = FilePage.Visibility == Visibility.Visible && !filePageClosing;
+        filePageClosing = false;
+        FilePage.IsHitTestVisible = true;
         BuildFilePage();
         FilePage.Visibility = Visibility.Visible;
+        var t = FilePageShift();
+        FilePage.BeginAnimation(OpacityProperty, null); t.BeginAnimation(TranslateTransform.YProperty, null);
+        if (!PageMotion || wasShown) { FilePage.Opacity = 1; t.Y = 0; return; }
+        // fade in while sliding up a little
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        FilePage.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        t.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(PageSlide, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
     }
 
     public void HideFilePage()
     {
-        FilePage.Visibility = Visibility.Collapsed;
-        FilePage.Children.Clear();
+        if (FilePage.Visibility != Visibility.Visible || filePageClosing) { View.Focus(); return; }
+        int gen = ++filePageGen;
+        void Done()
+        {
+            if (gen != filePageGen) return; // reopened meanwhile
+            filePageClosing = false;
+            FilePage.Visibility = Visibility.Collapsed;
+            FilePage.Children.Clear();
+            FilePage.IsHitTestVisible = true;
+            var t0 = FilePageShift();
+            FilePage.BeginAnimation(OpacityProperty, null); t0.BeginAnimation(TranslateTransform.YProperty, null);
+            FilePage.Opacity = 1; t0.Y = 0;
+        }
+        if (!PageMotion) { Done(); View.Focus(); return; }
+        // fade out while sliding down a little; the picture shows through
+        filePageClosing = true;
+        FilePage.IsHitTestVisible = false;
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn };
+        var fade = new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+        fade.Completed += (s, e) => Done();
+        FilePage.BeginAnimation(OpacityProperty, fade);
+        FilePageShift().BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(PageSlide, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
         View.Focus();
     }
 
@@ -286,12 +412,16 @@ public partial class MainWindow
     {
         get
         {
+            if (ProjectsDirOverride != null) return ProjectsDirOverride;
             var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             var old = System.IO.Path.Combine(docs, "Ressam Projeleri"); // legacy (Ressam) projects folder name — do not translate
             return Directory.Exists(old) ? old : System.IO.Path.Combine(docs, Loc.T("file.projects_folder"));
         }
     }
-    static string ProjectsDirName => System.IO.Path.GetFileName(ProjectsDir);
+    /// <summary>Tests: use this folder instead of Documents\Painter Projects.</summary>
+    public static string ProjectsDirOverride;
+    /// <summary>Tests: set the project name as if typed on the file page.</summary>
+    internal void TestSetName(string n) => RenameProject(n);
     string pendingName;
 
     /// <summary>The project's name: the file name if saved, otherwise what the user typed, or "Untitled".</summary>
@@ -304,18 +434,24 @@ public partial class MainWindow
         return n.Length == 0 ? Loc.T("file.untitled") : n;
     }
 
-    /// <summary>Saves the project as .painter; if it was never saved, saves it under its name in the projects folder without asking.</summary>
+    /// <summary>Saves the project as .painter. Already a project file: saves in place. Otherwise (first save) asks for a name and folder,
+    /// starting in the projects folder with the project's name.</summary>
     public async Task<bool> SaveProject()
     {
-        if (Doc.FilePath != null && FileIO.IsProject(Doc.FilePath)) { bool ok = SaveProjectTo(Doc.FilePath); if (FilePage.Visibility == Visibility.Visible) BuildFilePage(); return ok; }
-        await Task.Yield();
-        Directory.CreateDirectory(ProjectsDir);
-        var name = SafeName(Doc.FilePath != null ? System.IO.Path.GetFileNameWithoutExtension(Doc.FilePath) : (pendingName ?? Loc.T("file.untitled")));
-        var path = System.IO.Path.Combine(ProjectsDir, name + FileIO.ProjectExt);
-        for (int i = 2; File.Exists(path); i++) path = System.IO.Path.Combine(ProjectsDir, $"{name} ({i}){FileIO.ProjectExt}");
-        bool r = SaveProjectTo(path);
-        if (FilePage.Visibility == Visibility.Visible) BuildFilePage();
-        return r;
+        PlaceFloat();
+        bool ok;
+        if (Doc.FilePath != null && FileIO.IsProject(Doc.FilePath)) ok = SaveProjectTo(Doc.FilePath);
+        else
+        {
+            await Task.Yield();
+            try { Directory.CreateDirectory(ProjectsDir); } catch { }
+            var path = PickSavePath(ProjectsDir, SafeName(ProjectName), Loc.T("file.filter_project_layers") + " (*.painter)|*.painter", 1, FileIO.ProjectExt.TrimStart('.'));
+            if (path == null) return false;
+            if (!FileIO.IsProject(path)) path += FileIO.ProjectExt;
+            ok = SaveProjectTo(path);
+        }
+        if (FilePageOpen) BuildFilePage();
+        return ok;
     }
 
     /// <summary>Changes the project name; if it is a saved project file (.painter / .resim), the file is renamed too.</summary>
@@ -340,25 +476,6 @@ public partial class MainWindow
         else pendingName = newName;
         UpdateTitle();
         Toast(Loc.F("file.project_name", newName));
-    }
-
-    /// <summary>One-click export: without asking, under the project name, next to the project (or into the projects folder if unsaved).</summary>
-    public void QuickExport(string ext)
-    {
-        string dir = Doc.FilePath != null ? System.IO.Path.GetDirectoryName(Doc.FilePath) : ProjectsDir;
-        Directory.CreateDirectory(dir);
-        var path = System.IO.Path.Combine(dir, SafeName(ProjectName) + ext);
-        // don't overwrite the opened photo itself
-        if (Doc.FilePath != null && path.Equals(Doc.FilePath, StringComparison.OrdinalIgnoreCase))
-            path = System.IO.Path.Combine(dir, Loc.F("file.edited_name", SafeName(ProjectName)) + ext);
-        try
-        {
-            Mouse.OverrideCursor = Cursors.Wait;
-            FileIO.Export(Doc, path);
-            NotifySaved(path, false);
-        }
-        catch (Exception ex) { Toast(Loc.F("file.save_failed", ex.Message), seconds: 5); }
-        finally { Mouse.OverrideCursor = null; }
     }
 
     Action<string> previewHover;
@@ -398,27 +515,36 @@ public partial class MainWindow
             else if (ext == ".png") { img.Source = png; frame.Background = Doc.Transparent ? Checker() : Brushes.White; Info(Doc.Transparent ? Loc.T("file.png_keeps") : "PNG"); }
             else { img.Source = png; frame.Background = Doc.Transparent ? Checker() : Brushes.White; Info(Doc.Transparent ? Loc.T("file.bg_transparent") : Loc.T("file.bg_paper")); }
         };
-        var right = new StackPanel { Margin = new Thickness(28, 6, 0, 0) };
+        var right = new StackPanel { Margin = new Thickness(28, 6, 0, 0), MinWidth = 540 };
         Grid.SetColumn(right, 1);
         right.Children.Add(new TextBlock { Text = Loc.T("file.this_project"), Foreground = U.Sub, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
         var nameBox = new TextBox { Text = ProjectName, FontSize = 20, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 320, ToolTip = Loc.T("file.rename_tip") };
         nameBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { RenameProject(nameBox.Text); nameBox.Text = ProjectName; e.Handled = true; } };
         nameBox.LostKeyboardFocus += (s, e) => { if (nameBox.Text.Trim() != ProjectName) { RenameProject(nameBox.Text); nameBox.Text = ProjectName; } };
         right.Children.Add(nameBox);
-        string where = Doc.FilePath != null ? Doc.FilePath : Loc.F("file.not_saved_yet", ProjectsDirName);
-        right.Children.Add(new TextBlock { Text = where + (Doc.FilePath != null && Doc.Dirty ? "  ·  " + Loc.T("file.unsaved_changes") : ""), Foreground = U.Sub, FontSize = 12, Margin = new Thickness(0, 8, 0, 12), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560 });
+        // where it is saved: a long path keeps its end (the folder and file name), the whole path is in the tooltip
+        string where = Doc.FilePath != null ? ShortFolder(Doc.FilePath, 62) : Loc.T("file.not_saved_ask");
+        right.Children.Add(new TextBlock { Text = where + (Doc.FilePath != null && Doc.Dirty ? "  ·  " + Loc.T("file.unsaved_changes") : ""), Foreground = U.Sub, FontSize = 12, Margin = new Thickness(0, 8, 0, 12), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560, ToolTip = Doc.FilePath });
         var row = new WrapPanel();
         var save = U.Btn(Loc.T("file.save_project"), "save", () => { _ = SaveProject(); }, true, Loc.T("file.save_project_tip"));
-        save.Padding = new Thickness(14, 8, 16, 8);
-        row.Children.Add(save);
-        foreach (var (txt, ext, tip) in new[] { (Loc.T("file.save_png"), ".png", Loc.T("file.save_png_tip")), (Loc.T("file.save_jpg"), ".jpg", Loc.T("file.save_jpg_tip")) })
+        save.Padding = new Thickness(14, 8, 16, 8); save.Margin = new Thickness(0, 0, 10, 10);
+        right.Children.Add(save);
+        save.HorizontalAlignment = HorizontalAlignment.Left;
+        // pictures: Save PNG… / Save JPG… ask for a name and folder; Quick save never asks and never replaces a file
+        foreach (var (txt, ext, tip) in new[] { (Loc.T("file.save_png_dlg"), ".png", Loc.T("file.save_png_dlg_tip")), (Loc.T("file.save_jpg_dlg"), ".jpg", Loc.T("file.save_jpg_dlg_tip")) })
         {
-            var b = U.Btn(txt, "export", () => QuickExport(ext), false, tip);
-            b.Padding = new Thickness(14, 8, 16, 8); b.Margin = new Thickness(10, 0, 0, 0);
+            var b = U.Btn(txt, "image", () => SaveImageDialog(ext), false, tip);
+            b.Padding = new Thickness(14, 8, 16, 8); b.Margin = new Thickness(0, 0, 10, 10);
             b.MouseEnter += (s2, e2) => previewHover?.Invoke(ext);
             b.MouseLeave += (s2, e2) => previewHover?.Invoke(null);
             row.Children.Add(b);
         }
+        // Quick save: a new file in the last used folder, never replaces one
+        var quick = U.Btn(Loc.T("file.quick_save"), "export", () => QuickSave(), false, QuickSaveTip);
+        quick.Padding = new Thickness(14, 8, 16, 8); quick.Margin = new Thickness(0, 0, 10, 10);
+        quick.MouseEnter += (s2, e2) => previewHover?.Invoke(LastExportExt);
+        quick.MouseLeave += (s2, e2) => previewHover?.Invoke(null);
+        row.Children.Add(quick);
         right.Children.Add(row);
         g.Children.Add(right);
         card.Child = g;
@@ -456,68 +582,39 @@ public partial class MainWindow
         brand.Children.Add(logo);
         brand.Children.Add(new TextBlock { Text = "Painter", Foreground = U.Ink, FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center });
         nav.Children.Add(brand);
-        Button Nav(string icon, string text, string key, Action a)
+        Button Nav(string icon, string text, string key, Action a, string tip = null)
         {
             var g = new DockPanel { Width = 196 };
             var k = new TextBlock { Text = key, Foreground = U.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(k, Dock.Right);
             g.Children.Add(k);
             g.Children.Add(U.IconText(icon, text, 19));
-            var b = new Button { Style = U.S("IconBtn"), Content = g, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 0, 0, 2), FontSize = 14 };
+            var b = new Button { Style = U.S("IconBtn"), Content = g, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 0, 0, 2), FontSize = 14, ToolTip = tip };
             b.Click += (s, e) => a();
             nav.Children.Add(b);
             return b;
         }
+        Nav("plus", Loc.T("file.new"), "Ctrl+N", () => ShowNewDialog(), Loc.T("file.new_tip"));
         Nav("folder", Loc.T("file.open"), "Ctrl+O", OpenDialog);
-        Nav("save", Loc.T("file.save_project"), "Ctrl+S", () => { _ = SaveProject(); });
+        Nav("save", Loc.T("file.save_project"), "Ctrl+S", () => { _ = SaveProject(); }, Loc.T("file.save_project_tip"));
         Nav("file", Loc.T("file.save_as"), "Ctrl+Shift+S", () => { HideFilePage(); _ = SaveAs(); });
-        Nav("export", Loc.T("file.save_png"), "Ctrl+E", () => QuickExport(".png"));
-        Nav("export", Loc.T("file.save_jpg"), "", () => QuickExport(".jpg"));
+        Nav("image", Loc.T("file.save_png_dlg"), "", () => SaveImageDialog(".png"), Loc.T("file.save_png_dlg_tip"));
+        Nav("image", Loc.T("file.save_jpg_dlg"), "", () => SaveImageDialog(".jpg"), Loc.T("file.save_jpg_dlg_tip"));
+        Nav("export", Loc.T("file.quick_save"), "Ctrl+E", () => QuickSave(), QuickSaveTip);
         Nav("export", Loc.T("file.other_format"), "Ctrl+Shift+E", () => { HideFilePage(); ExportDialog(); });
         Nav("folder", Loc.T("file.projects_folder_nav"), "", () => { Directory.CreateDirectory(ProjectsDir); System.Diagnostics.Process.Start("explorer.exe", ProjectsDir); });
-        Nav("paste", Loc.T("file.new_from_clipboard"), "", () => { HideFilePage(); PasteAsNew(); });
+        Nav("paste", Loc.T("file.paste_as_new"), "", () => { HideFilePage(); PasteAsNew(); }, Loc.T("file.paste_as_new_tip"));
         left.Child = nav;
         root.Children.Add(left);
 
-        // right-hand content
-        var content = new StackPanel { Margin = new Thickness(44, 38, 44, 40), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left };
+        // right-hand content: this project, then recent files (a new picture is made from "New" in the menu)
+        var content = new StackPanel { Margin = new Thickness(44, 38, 44, 40), MaxWidth = 1100, HorizontalAlignment = HorizontalAlignment.Left };
         content.Children.Add(ProjectCard());
-        content.Children.Add(new TextBlock { Text = Loc.T("file.new_image"), Foreground = U.Ink, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) });
-        var presets = new WrapPanel();
-        var screen = (w: (int)SystemParameters.PrimaryScreenWidth, h: (int)SystemParameters.PrimaryScreenHeight);
-        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        screen = ((int)Math.Round(screen.w * dpi), (int)Math.Round(screen.h * dpi));
-        var wBox = new TextBox { Text = Settings.NewW.ToString(), Width = 90 };
-        var hBox = new TextBox { Text = Settings.NewH.ToString(), Width = 90 };
-        int bgSel = Settings.NewBg == "transparent" ? 1 : Settings.NewBg == "black" ? 2 : 0;
-        SKColor? Bg() => bgSel == 1 ? null : bgSel == 2 ? SKColors.Black : SKColors.White;
-        foreach (var (name, w, h) in new[] { (Loc.T("file.preset_screen"), screen.w, screen.h), (Loc.T("file.preset_landscape"), 1920, 1080), (Loc.T("file.preset_square"), 1080, 1080), (Loc.T("file.preset_portrait"), 1080, 1350), (Loc.T("file.preset_story"), 1080, 1920), ("A4", 2480, 3508) })
-        {
-            var card = PresetCard(name, w, h);
-            card.Click += (s, e) => NewDoc(w, h, Bg());
-            presets.Children.Add(card);
-        }
-        content.Children.Add(presets);
-        var custom = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        custom.Children.Add(Labeled(Loc.T("file.width"), wBox));
-        custom.Children.Add(new TextBlock { Text = "×", Margin = new Thickness(8, 0, 8, 6), VerticalAlignment = VerticalAlignment.Bottom, Foreground = U.Sub });
-        custom.Children.Add(Labeled(Loc.T("file.height"), hBox));
-        var bgChips = U.Chips(new[] { Loc.T("file.bg_white"), Loc.T("file.bg_clear"), Loc.T("file.bg_black") }, bgSel, i => { bgSel = i; Settings.NewBg = i == 1 ? "transparent" : i == 2 ? "black" : "white"; });
-        bgChips.Margin = new Thickness(18, 0, 0, 0); bgChips.VerticalAlignment = VerticalAlignment.Bottom;
-        custom.Children.Add(Labeled(Loc.T("file.background"), bgChips));
-        var create = U.Btn(Loc.T("file.create"), "plus", () =>
-        {
-            if (!int.TryParse(wBox.Text, out var w) || !int.TryParse(hBox.Text, out var h) || w < 1 || h < 1 || w > 30000 || h > 30000) { Toast(Loc.T("file.invalid_size")); return; }
-            NewDoc(w, h, Bg());
-        }, true);
-        create.Margin = new Thickness(18, 0, 0, 0); create.VerticalAlignment = VerticalAlignment.Bottom;
-        custom.Children.Add(create);
-        content.Children.Add(custom);
 
         var recent = Settings.Recent.Where(File.Exists).Take(12).ToList();
         if (recent.Count > 0)
         {
-            content.Children.Add(new TextBlock { Text = Loc.T("file.recent"), Foreground = U.Ink, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 36, 0, 14) });
+            content.Children.Add(new TextBlock { Text = Loc.T("file.recent"), Foreground = U.Ink, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 14) });
             var wp = new WrapPanel();
             foreach (var p in recent) wp.Children.Add(RecentCard(p));
             content.Children.Add(wp);
@@ -526,6 +623,76 @@ public partial class MainWindow
         Grid.SetColumn(sv, 1);
         root.Children.Add(sv);
         FilePage.Children.Add(outer);
+    }
+
+    string QuickSaveTip => Loc.F("file.quick_save_tip", LastExportExt.TrimStart('.').ToUpperInvariant(), ExportDir);
+
+    // ===================== New picture (dialog) =====================
+
+    /// <summary>"New": a small dialog with the size presets, a custom size and the background. Ctrl+N or File page → New.</summary>
+    public void ShowNewDialog()
+    {
+        if (ModalOpen) return;
+        ModalHost.Children.Clear();
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = Loc.T("file.new_image"), Foreground = U.Ink, FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) });
+        KeyEventHandler keys = null;
+        void Close() { ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); KeyDown -= keys; }
+
+        var screen = (w: (int)SystemParameters.PrimaryScreenWidth, h: (int)SystemParameters.PrimaryScreenHeight);
+        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        screen = ((int)Math.Round(screen.w * dpi), (int)Math.Round(screen.h * dpi));
+        int bgSel = Settings.NewBg == "transparent" ? 1 : Settings.NewBg == "black" ? 2 : 0;
+        SKColor? Bg() => bgSel == 1 ? null : bgSel == 2 ? SKColors.Black : SKColors.White;
+        void Make(int w, int h) { Close(); NewDoc(w, h, Bg()); }
+
+        var presets = new WrapPanel();
+        foreach (var (name, w, h) in new[] { (Loc.T("file.preset_screen"), screen.w, screen.h), (Loc.T("file.preset_landscape"), 1920, 1080), (Loc.T("file.preset_square"), 1080, 1080), (Loc.T("file.preset_portrait"), 1080, 1350), (Loc.T("file.preset_story"), 1080, 1920), ("A4", 2480, 3508) })
+        {
+            var card = PresetCard(name, w, h);
+            card.Click += (s, e) => Make(w, h);
+            presets.Children.Add(card);
+        }
+        sp.Children.Add(presets);
+
+        var wBox = new TextBox { Text = Settings.NewW.ToString(), Width = 90 };
+        var hBox = new TextBox { Text = Settings.NewH.ToString(), Width = 90 };
+        var custom = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        custom.Children.Add(Labeled(Loc.T("file.width"), wBox));
+        custom.Children.Add(new TextBlock { Text = "×", Margin = new Thickness(8, 0, 8, 6), VerticalAlignment = VerticalAlignment.Bottom, Foreground = U.Sub });
+        custom.Children.Add(Labeled(Loc.T("file.height"), hBox));
+        var bgChips = U.Chips(new[] { Loc.T("file.bg_white"), Loc.T("file.bg_clear"), Loc.T("file.bg_black") }, bgSel, i => { bgSel = i; Settings.NewBg = i == 1 ? "transparent" : i == 2 ? "black" : "white"; });
+        bgChips.Margin = new Thickness(18, 0, 0, 0); bgChips.VerticalAlignment = VerticalAlignment.Bottom;
+        custom.Children.Add(Labeled(Loc.T("file.background"), bgChips));
+        sp.Children.Add(custom);
+
+        void CreateCustom()
+        {
+            if (!int.TryParse(wBox.Text, out var w) || !int.TryParse(hBox.Text, out var h) || w < 1 || h < 1 || w > 30000 || h > 30000) { Toast(Loc.T("file.invalid_size")); return; }
+            Make(w, h);
+        }
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 22, 0, 0) };
+        var create = U.Btn(Loc.T("file.create"), "plus", CreateCustom, true);
+        create.MinWidth = 90;
+        var cancel = U.Btn(Loc.T("common.cancel"), null, Close);
+        cancel.MinWidth = 90; cancel.Margin = new Thickness(8, 0, 0, 0);
+        row.Children.Add(create); row.Children.Add(cancel);
+        sp.Children.Add(row);
+
+        keys = (s, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            else if (e.Key == Key.Enter && (Keyboard.FocusedElement == wBox || Keyboard.FocusedElement == hBox)) { e.Handled = true; CreateCustom(); }
+        };
+        var dlg = new Border
+        {
+            Background = U.Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(24, 22, 22, 18), Child = sp, MaxWidth = 900,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
+        };
+        ModalHost.Children.Add(dlg);
+        ModalHost.Visibility = Visibility.Visible;
+        KeyDown += keys;
     }
 
     Button PresetCard(string name, int w, int h)

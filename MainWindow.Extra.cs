@@ -219,7 +219,7 @@ public partial class MainWindow
             for (int k = 0; k < bmps.Count && k < order.Count; k++)
             {
                 var c = cells[order[k]];
-                c.Src = bmps[k]; c.Zoom = 1; c.Pan = default;
+                c.Src = bmps[k]; c.Zoom = 1; c.Pan = default; c.Rot = 0;
             }
         });
         int empty = Doc.Collage.Cells.Count(c => c.Src == null);

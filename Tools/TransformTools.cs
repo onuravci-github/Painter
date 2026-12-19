@@ -23,50 +23,78 @@ static class Handles
 }
 
 // =====================================================================
-/// <summary>Moves the layer, resizes it from the corners, rotates it from the top handle. The transform is lossless.</summary>
+/// <summary>
+/// Moves the layer, resizes it from the handles, rotates it from the top handle (or by dragging just outside a corner).
+/// Raster, text and 3D layers are transformed losslessly through Xf; vector shapes/lines are redrawn from their points
+/// (a shape keeps its own rotation), so they stay editable with the shape tool.
+/// </summary>
 public sealed class MoveTool : Tool
 {
     public override string Id => "move";
     int drag = -1; // 0..7 handle, 8 move, 9 rotate
     Layer L; SKMatrix x0; SKPoint p0; DocState before; SKRect box;
+    VecInfo v0; SKBitmap vBmp0; bool changed; float rotShown;   // vector layer being transformed: its vector and bitmap at the start
     Cursor cur = Cursors.SizeAll;
 
     public override Cursor Cursor => cur;
 
-    static SKRect Box(Layer l)
+    /// <summary>Frame of a layer for the handles: box (in frame coordinates) and the matrix from the frame to the document.
+    /// V: the editable vector of a vector layer (null otherwise).</summary>
+    readonly struct Fr
     {
-        if (l.FloatOf != null && l.FloatBox is SKRect fb) return fb;
-        var cb = l.ContentBounds();
-        return cb.IsEmpty ? SKRect.Empty : Pix.F(cb);
+        public readonly SKMatrix M; public readonly SKRect B; public readonly VecInfo V;
+        public Fr(SKMatrix m, SKRect b, VecInfo v) { M = m; B = b; V = v; }
+        public bool Empty => B.IsEmpty;
     }
 
-    Point HDip(Layer l, SKRect b, int i) => V.DocToDip(l.Xf.MapPoint(Handles.At(b, i)));
-    Point CDip(Layer l, SKRect b) => V.DocToDip(l.Xf.MapPoint(new SKPoint(b.MidX, b.MidY)));
-
-    Point RotDip(Layer l, SKRect b)
+    static Fr Frame(Layer l)
     {
-        var top = HDip(l, b, 1); var c = CDip(l, b);
+        if (l == null || l.Bmp == null) return new Fr(SKMatrix.Identity, SKRect.Empty, null);
+        if (l.FloatOf != null && l.FloatBox is SKRect fb) return new Fr(l.Xf, fb, null);
+        var v = VectorTool.Live(l);
+        // a shape: its own (rotated) box; a line/curve: the drawn pixels (its points are transformed)
+        if (v != null && !VecRender.IsLine(v.Kind)) return new Fr(VecRender.RotMatrix(v), VecRender.Box(v), v);
+        var cb = l.ContentBounds();
+        return new Fr(l.Xf, cb.IsEmpty ? SKRect.Empty : Pix.F(cb), v);
+    }
+
+    Point HDip(Fr f, int i) => V.DocToDip(f.M.MapPoint(Handles.At(f.B, i)));
+    Point CDip(Fr f) => V.DocToDip(f.M.MapPoint(new SKPoint(f.B.MidX, f.B.MidY)));
+
+    Point RotDip(Fr f)
+    {
+        var top = HDip(f, 1); var c = CDip(f);
         var dir = top - c;
         if (dir.Length < 1) dir = new Vector(0, -1); else dir.Normalize();
         return top + dir * 30;
     }
 
-    bool SmallOnScreen(Layer l, SKRect b) => Dist(HDip(l, b, 0), HDip(l, b, 4)) < 44;
+    bool SmallOnScreen(Fr f) => Dist(HDip(f, 0), HDip(f, 4)) < 44;
 
-    int Hit(Layer l, SKRect b, Point dip)
+    int Hit(Fr f, Point dip)
     {
-        if (b.IsEmpty) return -1;
-        if (Dist(dip, RotDip(l, b)) < 11) return 9;
-        bool small = SmallOnScreen(l, b);
+        if (f.Empty) return -1;
+        if (Dist(dip, RotDip(f)) < 11) return 9;
+        bool small = SmallOnScreen(f);
         for (int i = 0; i < 8; i++)
         {
             if (small && i % 2 == 1) continue;
-            if (Dist(dip, HDip(l, b, i)) < 9) return i;
+            if (Dist(dip, HDip(f, i)) < 9) return i;
         }
+        // just outside a corner: rotate (like common editors)
+        if (!Inside(f, V.DipToDoc(dip)))
+            for (int i = 0; i < 8; i += 2)
+            {
+                double dd = Dist(dip, HDip(f, i));
+                if (dd >= 9 && dd < 24) return 9;
+            }
         return -1;
     }
 
-    static bool Inside(Layer l, SKRect b, SKPoint doc) => l.Xf.TryInvert(out var inv) && b.Contains(inv.MapPoint(doc));
+    static bool Inside(Fr f, SKPoint doc) => !f.Empty && f.M.TryInvert(out var inv) && f.B.Contains(inv.MapPoint(doc));
+
+    /// <summary>Tolerance (document px) for picking thin lines.</summary>
+    int PickR => (int)Math.Clamp(Math.Ceiling(4 / Math.Max(1e-4, V.DipPerDoc)), 1, 8);
 
     public override void Down(ToolInput p)
     {
@@ -77,45 +105,60 @@ public sealed class MoveTool : Tool
         else if (D.Active?.FloatOf != null)
         {
             // clicking outside the floating piece drops it in place
-            var fl = D.Active; var fb = Box(fl);
+            var ff = Frame(D.Active);
             // this press only places it; it doesn't go on to drag the layer
-            if (Hit(fl, fb, p.Dip) < 0 && !Inside(fl, fb, p.Doc)) { FloatOps.Commit(D); V.InvalidateAll(); V.Overlay.InvalidateVisual(); return; }
+            if (Hit(ff, p.Dip) < 0 && !Inside(ff, p.Doc)) { FloatOps.Commit(D); V.InvalidateAll(); V.Overlay.InvalidateVisual(); return; }
         }
-        var l = D.Active; var b = Box(l);
-        int h = Hit(l, b, p.Dip);
+        var l = D.Active; var f = Frame(l);
+        int h = l != null && l.Visible ? Hit(f, p.Dip) : -1;
         if (h < 0)
         {
-            if (b.IsEmpty || !l.Visible || !Inside(l, b, p.Doc))
-            {
-                var pick = DocOps.PickLayer(D, p.Doc);
-                if (pick == null) { if (b.IsEmpty || !Inside(l, b, p.Doc)) { V.StartPan(p.Dip); return; } }
-                else if (pick != l) { DocOps.SetActive(D, pick); l = pick; b = Box(l); V.InvalidateAll(); }
-            }
+            // click-select across layers: the topmost visible layer drawn under the click (the paper/background doesn't count);
+            // a moved piece being placed keeps the press inside its frame
+            bool keepFloat = l?.FloatOf != null && Inside(f, p.Doc);
+            var pick = keepFloat ? null : DocOps.PickLayer(D, p.Doc, PickR);
+            if (pick != null && pick != l) { DocOps.SetActive(D, pick); l = pick; f = Frame(l); V.InvalidateAll(); }
+            else if (pick == null && (l == null || f.Empty || !l.Visible || !Inside(f, p.Doc))) { V.StartPan(p.Dip); return; }
             h = 8;
         }
-        drag = h; L = l; box = b; x0 = l.Xf; p0 = p.Doc; before = D.Capture();
+        Begin(l, f, p, h);
+    }
+
+    void Begin(Layer l, Fr f, ToolInput p, int h)
+    {
+        drag = h; L = l; box = f.B; x0 = f.M; p0 = p.Doc; before = D.Capture();
+        v0 = f.V; vBmp0 = l.Bmp; changed = false;
     }
 
     /// <summary>Drag handed over from a handle of the selection tool: start with handle h on the active (floating) layer.</summary>
     public void BeginHandle(ToolInput p, int h)
     {
-        var l = D.Active; var b = Box(l);
-        if (b.IsEmpty) return;
-        drag = h; L = l; box = b; x0 = l.Xf; p0 = p.Doc; before = D.Capture();
+        var l = D.Active; var f = Frame(l);
+        if (f.Empty) return;
+        Begin(l, f, p, h);
     }
+
+    /// <summary>For tests: rotate handle and center of the active layer's frame (DIP).</summary>
+    internal (Point handle, Point center)? RotHandle()
+    {
+        var f = Frame(D.Active);
+        return f.Empty ? null : (RotDip(f), CDip(f));
+    }
+
+    static float Angle(SKMatrix m) => MathF.Atan2(m.SkewY, m.ScaleX) * 180 / MathF.PI;
 
     public override void Move(ToolInput p)
     {
         if (drag < 0)
         {
-            var l = D.Active; var b = Box(l);
-            int h = Hit(l, b, p.Dip);
-            var nc = h == 9 ? Cursors.Hand : h >= 0 ? Handles.CursorFor(CDip(l, b), HDip(l, b, h)) : Cursors.SizeAll;
+            var f = Frame(D.Active);
+            int h = D.Active?.Visible == true ? Hit(f, p.Dip) : -1;
+            var nc = h == 9 ? Cursors.Hand : h >= 0 ? Handles.CursorFor(CDip(f), HDip(f, h)) : Cursors.SizeAll;
             if (nc != cur) { cur = nc; V.UpdateCursor(); }
             return;
         }
         if (!p.Left) return;
-        var old = L.Xf.MapRect(box);
+        var old = L.DocBounds;
         SKMatrix nx;
         if (drag == 8)
         {
@@ -136,12 +179,13 @@ public sealed class MoveTool : Tool
             var c = x0.MapPoint(new SKPoint(box.MidX, box.MidY));
             float a0 = MathF.Atan2(p0.Y - c.Y, p0.X - c.X), a1 = MathF.Atan2(p.Doc.Y - c.Y, p.Doc.X - c.X);
             float ang = (a1 - a0) * 180 / MathF.PI;
-            float curA = MathF.Atan2(x0.SkewY, x0.ScaleX) * 180 / MathF.PI;
+            float curA = Angle(x0);
             float snap = p.Shift ? 15 : 0;
             float tgt = curA + ang;
             if (snap > 0) tgt = MathF.Round(tgt / snap) * snap;
             else foreach (var s in new[] { -180f, -90f, 0f, 90f, 180f }) if (Math.Abs(tgt - s) < 2.5f) tgt = s;
             nx = DocOps.Mul(SKMatrix.CreateRotationDegrees(tgt - curA, c.X, c.Y), x0);
+            rotShown = tgt;
         }
         else
         {
@@ -160,15 +204,30 @@ public sealed class MoveTool : Tool
             }
             else
             {
-                if (fx) sx = (q.X - A.X) / (Hh.X - A.X);
-                if (fy) sy = (q.Y - A.Y) / (Hh.Y - A.Y);
+                if (fx && MathF.Abs(Hh.X - A.X) > 1e-3f) sx = (q.X - A.X) / (Hh.X - A.X);
+                if (fy && MathF.Abs(Hh.Y - A.Y) > 1e-3f) sy = (q.Y - A.Y) / (Hh.Y - A.Y);
             }
             float minS = 2f / Math.Max(1, Math.Max(box.Width, box.Height));
             sx = Math.Max(sx, minS); sy = Math.Max(sy, minS);
             nx = DocOps.Mul(x0, DocOps.Mul(DocOps.T(A.X, A.Y), DocOps.Mul(SKMatrix.CreateScale(sx, sy), DocOps.T(-A.X, -A.Y))));
         }
-        L.Xf = nx;
-        V.InvalidateDocRect(SKRect.Union(old, L.Xf.MapRect(box)));
+        if (v0 != null)
+        {
+            // vector: redraw from the transformed points (stays editable); the frame matrix isn't stored in the layer
+            x0.TryInvert(out var ix);
+            var nv = !VecRender.IsLine(v0.Kind) && drag < 8
+                ? VectorTool.ScaleLocal(v0, DocOps.Mul(ix, nx))
+                : VectorTool.Transform(v0, DocOps.Mul(nx, ix));
+            if (nv == null) return;
+            VectorTool.Redraw(D, L, nv, vBmp0);
+            changed = true;
+        }
+        else
+        {
+            L.Xf = nx;
+            changed = !nx.Equals(x0);
+        }
+        V.InvalidateDocRect(SKRect.Union(old, L.DocBounds));
         V.Overlay.InvalidateVisual();
         W.OnLayerMoved();
     }
@@ -178,33 +237,40 @@ public sealed class MoveTool : Tool
         Snap.Clear(); V.Overlay.InvalidateVisual();
         if (drag < 0) return;
         int d = drag; drag = -1;
-        if (!L.Xf.Equals(x0))
+        if (changed)
         {
             D.Undo.Push(new StateStep(d == 8 ? Loc.T("xform.move") : d == 9 ? Loc.T("xform.rotate") : Loc.T("xform.resize"), before, D.Capture()));
             D.NotifyStructure();
         }
+        changed = false; v0 = null; vBmp0 = null;
+    }
+
+    public override void Deactivate()
+    {
+        if (drag >= 0) Up(new ToolInput { Doc = p0 });
     }
 
     public override void Overlay(DrawingContext dc)
     {
-        var l = D.Active; var b = Box(l);
-        if (b.IsEmpty || !l.Visible) return;
-        var c = new[] { HDip(l, b, 0), HDip(l, b, 2), HDip(l, b, 4), HDip(l, b, 6) };
+        var l = D.Active; var f = Frame(l);
+        if (f.Empty || !l.Visible) return;
+        var c = new[] { HDip(f, 0), HDip(f, 2), HDip(f, 4), HDip(f, 6) };
         var g = new StreamGeometry();
         using (var ctx = g.Open()) { ctx.BeginFigure(c[0], false, true); ctx.LineTo(c[1], true, false); ctx.LineTo(c[2], true, false); ctx.LineTo(c[3], true, false); }
         dc.DrawGeometry(null, OverlayView.AccentPen, g);
-        var rp = RotDip(l, b);
-        dc.DrawLine(OverlayView.AccentPen, HDip(l, b, 1), rp);
-        bool small = SmallOnScreen(l, b);
-        for (int i = 0; i < 8; i++) { if (small && i % 2 == 1) continue; OverlayView.Handle(dc, HDip(l, b, i)); }
+        var rp = RotDip(f);
+        dc.DrawLine(OverlayView.AccentPen, HDip(f, 1), rp);
+        bool small = SmallOnScreen(f);
+        for (int i = 0; i < 8; i++) { if (small && i % 2 == 1) continue; OverlayView.Handle(dc, HDip(f, i)); }
         dc.DrawEllipse(Brushes.White, OverlayView.AccentPen, rp, 6.5, 6.5);
         dc.DrawEllipse(OverlayView.Accent, null, rp, 2.2, 2.2);
         if (drag >= 0 && drag != 8)
         {
-            var db = l.Xf.MapRect(b);
+            var m = f.M;
+            var db = m.MapRect(f.B);
             string txt = drag == 9
-                ? $"{Math.Round(MathF.Atan2(l.Xf.SkewY, l.Xf.ScaleX) * 180 / MathF.PI)}°"
-                : $"{Math.Round(b.Width * Math.Sqrt(l.Xf.ScaleX * l.Xf.ScaleX + l.Xf.SkewY * l.Xf.SkewY))} × {Math.Round(b.Height * Math.Sqrt(l.Xf.SkewX * l.Xf.SkewX + l.Xf.ScaleY * l.Xf.ScaleY))}";
+                ? $"{Math.Round(VectorTool.NormDeg(rotShown))}°"
+                : $"{Math.Round(f.B.Width * Math.Sqrt(m.ScaleX * m.ScaleX + m.SkewY * m.SkewY))} × {Math.Round(f.B.Height * Math.Sqrt(m.SkewX * m.SkewX + m.ScaleY * m.ScaleY))}";
             var bottom = V.DocToDip(new SKPoint(db.MidX, db.Bottom));
             OverlayView.Pill(dc, V, txt, new Point(bottom.X, bottom.Y + 22));
         }

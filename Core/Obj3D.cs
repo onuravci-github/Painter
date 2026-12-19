@@ -300,8 +300,14 @@ public static unsafe partial class Obj3DRender
     // The key light is a nearby point light at the top-left front: flat faces get a slight gradient too (no dead flat color),
     // and a glossy cube/pyramid shows a broad highlight. The fill light comes from the right, weak and cool.
 
-    const float Dist = 6f;
+    /// <summary>Camera distance (object = unit sphere). 3.3 gives a ~35° field of view: visible perspective (near edges larger,
+    /// parallel edges converge) without distortion. Versions before 0.0.3 used 6 (~19°, nearly orthographic: objects looked flat).</summary>
+    public const float Dist = 3.3f;
+    /// <summary>Camera distance of pre-0.0.3 files: their stored stroke dabs (paint format 1) are in that view's screen space.</summary>
+    public const float LegacyDist = 6f;
     static readonly Vector3 Cam = new(0, 0, Dist);
+    /// <summary>ndc half-extent of the unit sphere seen from distance d.</summary>
+    static float NdcR(float d) => 1f / MathF.Sqrt(d * d - 1);
     static readonly float KeyD0 = new Vector3(-3.2f, 5.4f, 4.4f).Length();
 
     /// <summary>Light direction (unit circle in the front view: x right, y up) → position of the key light.</summary>
@@ -314,9 +320,9 @@ public static unsafe partial class Obj3DRender
     static readonly Vector3 FillDir = Vector3.Normalize(new Vector3(0.75f, -0.15f, 0.65f));
     static readonly Vector3 KeyCol = new(1.00f, 0.97f, 0.93f);
     static readonly Vector3 FillCol = new(0.82f, 0.89f, 1.00f);
-    static readonly Vector3 Sky = new(0.30f, 0.31f, 0.335f), Ground = new(0.17f, 0.16f, 0.155f);
+    static readonly Vector3 Sky = new(0.24f, 0.25f, 0.275f), Ground = new(0.12f, 0.115f, 0.11f);
     static readonly Vector3 EnvSky = new(0.95f, 0.97f, 1.0f), EnvGround = new(0.30f, 0.29f, 0.29f);
-    const float KeyI = 1.12f, FillI = 0.10f;
+    const float KeyI = 1.08f, FillI = 0.10f;
 
     static readonly float[] ToSrgb = BuildLut();
     static float[] BuildLut()
@@ -358,7 +364,8 @@ public static unsafe partial class Obj3DRender
 
         var toL = KeyPos - P; float dl = toL.Length(); var l = toL / dl;
         float att = KeyD0 / dl;                       // nearby light: the side closer to the light is slightly brighter
-        float kd = MathF.Max(0, (Vector3.Dot(n, l) + 0.04f) / 1.04f) * att;
+        float kd0 = MathF.Max(0, (Vector3.Dot(n, l) + 0.04f) / 1.04f);
+        float kd = kd0 * MathF.Sqrt(kd0) * att;      // slightly steeper than Lambert: faces turned away from the light separate more
         float fd = MathF.Max(0, (Vector3.Dot(n, FillDir) + 0.15f) / 1.15f);
         // ambient light is slightly stronger at the top: a slight vertical gradient on flat faces in shadow too
         var amb = Vector3.Lerp(Ground, Sky, hemi) * (0.86f + 0.16f * Math.Clamp(P.Y * 0.5f + 0.5f, 0f, 1f));
@@ -484,20 +491,22 @@ public static unsafe partial class Obj3DRender
     /// <summary>The object's depth map from a view (view z, larger = closer to the camera).</summary>
     sealed class DepthMap
     {
-        public const float Range = 0.2f;            // ndc ±0.2 (the image covers ±0.1965)
+        /// <summary>ndc half-extent covered by the map for camera distance d (a bit more than the image).</summary>
+        public static float RangeFor(float d) => 1.18f * NdcR(d);
         public int N; public float Scale;           // ndc → pixel
+        public float Dist;                          // camera distance of this view
         public float[] Z;
 
-        public static DepthMap Build(Mesh mesh, M3 R, int N)
+        public static DepthMap Build(Mesh mesh, M3 R, int N, float dist)
         {
-            var dm = new DepthMap { N = N, Scale = N / (2 * Range), Z = new float[N * N] };
+            var dm = new DepthMap { N = N, Scale = N / (2 * RangeFor(dist)), Z = new float[N * N], Dist = dist };
             float Scale = dm.Scale;
             int nv = mesh.P.Length;
             var sx = new float[nv]; var sy = new float[nv]; var sz = new float[nv];
             for (int i = 0; i < nv; i++)
             {
                 var p = R.Apply(mesh.P[i]);
-                float w = 1f / (Dist - p.Z);
+                float w = 1f / (dist - p.Z);
                 sx[i] = N / 2f + p.X * w * Scale; sy[i] = N / 2f - p.Y * w * Scale; sz[i] = p.Z;
             }
             var Z = dm.Z; var idx = mesh.I; int nt = idx.Length / 3;
@@ -566,16 +575,18 @@ public static unsafe partial class Obj3DRender
     /// <summary>A stroke's dabs in a flat grid on that view's screen (fast coverage queries).</summary>
     sealed class DabGrid
     {
-        const float Lo = -DepthMap.Range, Span = 2 * DepthMap.Range;
+        float Lo, Span;
         float[] cx, cy, rr, r2; float hard;
         int G; float invH; int[] start, items;
         public float MinX = float.MaxValue, MinY = float.MaxValue, MaxX = float.MinValue, MaxY = float.MinValue;
 
-        public static DabGrid Build(Dab3D[] dabs, float hard)
+        public static DabGrid Build(Dab3D[] dabs, float hard, float dist)
         {
             int n = dabs.Length;
             if (n == 0) return null;
-            var g = new DabGrid { cx = new float[n], cy = new float[n], rr = new float[n], r2 = new float[n], hard = Math.Clamp(hard, 0f, 1f) };
+            float range = DepthMap.RangeFor(dist);
+            var g = new DabGrid { cx = new float[n], cy = new float[n], rr = new float[n], r2 = new float[n], hard = Math.Clamp(hard, 0f, 1f), Lo = -range, Span = 2 * range };
+            float Lo = g.Lo, Span = g.Span;
             float rmax = 0;
             for (int i = 0; i < n; i++)
             {
@@ -680,12 +691,13 @@ public static unsafe partial class Obj3DRender
     {
         var sw = Stopwatch.StartNew();
         var at = Atlas.For(kind);
-        var grid = DabGrid.Build(s.Dabs, s.Hard);
+        float dist = s.Dist;
+        var grid = DabGrid.Build(s.Dabs, s.Hard, dist);
         if (grid == null) return tex;
         size = Math.Clamp(size, 4, 4096);
         var R = M3.Euler(s.Yaw, s.Pitch, s.Roll);
-        var dm = DepthMap.Build(Get(kind), R, Math.Clamp((int)MathF.Ceiling(size * 1.25f), 256, 2048));
-        var (c0, K) = Screen(size);
+        var dm = DepthMap.Build(Get(kind), R, Math.Clamp((int)MathF.Ceiling(size * 1.25f), 256, 2048), dist);
+        float c0 = Math.Clamp(size, 4, 4096) / 2f, K = ProjK(Math.Clamp(size, 4, 4096), dist);
         float px = 1f / K;
         var mask = s.Mask;
         var mesh = BakeMesh(kind);
@@ -696,11 +708,11 @@ public static unsafe partial class Obj3DRender
         float Eval(Vector3 P, Vector3 n)
         {
             var q = R.Apply(P);
-            float iw = 1f / (Dist - q.Z), nx = q.X * iw, ny = q.Y * iw;
+            float iw = 1f / (dist - q.Z), nx = q.X * iw, ny = q.Y * iw;
             float c = grid.Cover(nx, ny, px);
             if (c <= 0) return 0;
             var nv = R.Apply(n);
-            var toCam = Vector3.Normalize(new Vector3(-q.X, -q.Y, Dist - q.Z));
+            var toCam = Vector3.Normalize(new Vector3(-q.X, -q.Y, dist - q.Z));
             float facing = Vector3.Dot(nv, toCam);
             if (facing <= -0.02f) return 0;
             c *= dm.Vis(nx, ny, q.Z, facing);
@@ -728,14 +740,14 @@ public static unsafe partial class Obj3DRender
             {
                 int ia = idx[t * 3], ib = idx[t * 3 + 1], ic = idx[t * 3 + 2];
                 var qa = R.Apply(mP[ia]); var qb = R.Apply(mP[ib]); var qc = R.Apply(mP[ic]);
-                float ax = qa.X / (Dist - qa.Z), ay = qa.Y / (Dist - qa.Z), bx = qb.X / (Dist - qb.Z), by = qb.Y / (Dist - qb.Z), cx = qc.X / (Dist - qc.Z), cy = qc.Y / (Dist - qc.Z);
+                float ax = qa.X / (dist - qa.Z), ay = qa.Y / (dist - qa.Z), bx = qb.X / (dist - qb.Z), by = qb.Y / (dist - qb.Z), cx = qc.X / (dist - qc.Z), cy = qc.Y / (dist - qc.Z);
                 if (!grid.Any(MathF.Min(ax, MathF.Min(bx, cx)) - px, MathF.Min(ay, MathF.Min(by, cy)) - px, MathF.Max(ax, MathF.Max(bx, cx)) + px, MathF.Max(ay, MathF.Max(by, cy)) + px)) continue;
                 bool front = false;
                 for (int k = 0; k < 3 && !front; k++)
                 {
                     int vi = k == 0 ? ia : k == 1 ? ib : ic;
                     var q = R.Apply(mP[vi]); var nv = R.Apply(mN[vi]);
-                    if (Vector3.Dot(nv, Vector3.Normalize(new Vector3(-q.X, -q.Y, Dist - q.Z))) > -0.1f) front = true;
+                    if (Vector3.Dot(nv, Vector3.Normalize(new Vector3(-q.X, -q.Y, dist - q.Z))) > -0.1f) front = true;
                 }
                 if (front) candL.Add(t);
             }
@@ -867,7 +879,8 @@ public static unsafe partial class Obj3DRender
     /// per image pixel at that depth.</summary>
     public readonly record struct Hit3D(Vector3 P, Vector3 N, Vector3 D, float UnitsPerPx);
 
-    static float ProjK(float size) => 0.43f * size * MathF.Sqrt(Dist * Dist - 1);
+    static float ProjK(float size) => ProjK(size, Dist);
+    static float ProjK(float size, float d) => 0.43f * size * MathF.Sqrt(d * d - 1);
 
     /// <summary>The surface point under point (x, y) of the image (info.Size square); null if it misses.
     /// Uses the same projection as rendering, so it matches what is seen on screen exactly.</summary>
@@ -943,6 +956,16 @@ public static unsafe partial class Obj3DRender
         }
     }
 
+    /// <summary>View-space point (object units, unit bounding sphere) → image position as a fraction of the box side, relative to
+    /// the box center (x right, y down). Same perspective as rendering (used by the gizmo).</summary>
+    public static (float x, float y) ProjectFrac(Vector3 q)
+    {
+        float k = 0.43f * MathF.Sqrt(Dist * Dist - 1) / MathF.Max(0.05f, Dist - q.Z);
+        return (q.X * k, -q.Y * k);
+    }
+    /// <summary>A point q on the unit sphere faces the camera when q.Z &gt; FrontZ.</summary>
+    public const float FrontZ = 1f / Dist;
+
     /// <summary>The object's bounding box within the image (0..1 fractions; box = info.Size square).</summary>
     public static SKRect Extent(Obj3DInfo info)
     {
@@ -984,7 +1007,7 @@ public static unsafe partial class Obj3DRender
         var mat = new Mat(baseC, info.Gloss);
         var tex = info.Paint; var at = Atlas.For(info.Kind);
         if (tex != null && tex.Tiles.Length != at.Tiles) tex = null;
-        var lg = live != null ? DabGrid.Build(live.Dabs, live.Hard) : null;
+        var lg = live != null ? DabGrid.Build(live.Dabs, live.Hard, Dist) : null;
         var lcol = live == null ? baseC : live.Erase ? baseC : new Vector3(Lin8[live.Color.Red], Lin8[live.Color.Green], Lin8[live.Color.Blue]);
         float lop = live == null ? 0 : Math.Clamp(live.Opacity, 0f, 1f);
         var lmask = live?.Mask;

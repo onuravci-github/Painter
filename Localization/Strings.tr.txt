@@ -605,3 +605,45 @@ update.whats_new=Yenilikler
 update.update=Güncelle
 update.later=Sonra
 update.skip=Bu sürümü atla
+
+# --- 0.0.3 A ---
+file.saved_in=“{0}” kaydedildi\nKlasör: {1}
+file.replace_title=Asıl dosyanın üzerine kaydedilsin mi?
+file.replace_msg={1} içindeki “{0}”, düzenlediğin resimle değiştirilecek.
+file.replace=Üzerine kaydet
+file.save_copy=Yeni dosya olarak kaydet…
+file.not_saved_ask=Henüz kaydedilmedi — kaydederken ad ve klasör seçeceksin
+file.save_png_dlg=PNG kaydet…
+file.save_jpg_dlg=JPG kaydet…
+file.save_png_dlg_tip=Saydamlık korunur — ad ve klasör seçersin
+file.save_jpg_dlg_tip=Küçük dosya — ad ve klasör seçersin
+file.quick_save=Hızlı kaydet
+file.quick_save_tip={0} dosyasını hemen {1} klasörüne yeni bir adla kaydeder — hiçbir dosyanın üzerine yazmaz
+file.new=Yeni…
+file.new_tip=Yeni, boş bir resim: boyutu ve arka planı seç
+file.paste_as_new=Yeni resim olarak yapıştır
+file.paste_as_new_tip=Kopyaladığın resimden (ör. ekran görüntüsü) yeni bir resim açar
+# --- 0.0.3 C ---
+otool.hint_move=Sürükleyerek taşı, Ctrl+sürükle ile serbest döndür
+otool.hint_scale=Sürükleyerek boyutlandır
+otool.hint_gizmo=Sürükle: taşı, halkalar: döndür, köşeler: boyutlandır
+otool.merged=3B nesne katmana eklendi
+otool.hint_enter=Enter: katmana ekle
+# --- 0.0.3 D ---
+top.draw_shapes_tip=Fırçalar, metin ve şekiller (B)
+panel.text_shapes=Metin ve şekiller
+panel.fill_visible=Görünen resim
+panel.objects_new_layer=Yeni şekiller kendi katmanında
+panel.objects_new_layer_tip=Açık: her yeni şekil, çizgi ya da 3B nesne kendi katmanına gider. Kapalı: seçili katmana çizilir.
+panel.collage_bg_custom=Kendi rengini seç
+panel.collage_size_range=Genişlik ve yükseklik: {0}–{1} px
+panel.collage_photo=Seçili fotoğraf
+panel.collage_zoom=Yakınlık
+panel.collage_rotation=Döndürme
+panel.collage_reset_photo=Fotoğrafı sıfırla
+panel.collage_photo_help=Fotoğrafı taşımak için sürükle. Döndürmek ve büyütmek için tutamakları ya da tekerleği kullan (Shift+tekerlek döndürür).
+tool.collage_rotate=Kolaj: döndür
+# --- 0.0.3 B ---
+b.obj_layer_hidden=“{0}” gizli, o yüzden yeni bir katmana koydum
+b.obj_layer_cant=“{0}” katmanına çizilemiyor, o yüzden yeni bir katmana koydum
+b.undo_merge_object=Katmana çiz

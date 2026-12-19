@@ -17,13 +17,14 @@ public partial class MainWindow
         root.RowDefinitions[2].Height = new GridLength(30 * s);
         root.ColumnDefinitions[1].Width = new GridLength(292 * s);
         var t = new ScaleTransform(s, s); t.Freeze();
-        foreach (FrameworkElement e in new FrameworkElement[] { TopBarBorder, StatusBorder, SideBorder, SelBar, SelActBar, LayersCard, Bar3D, BusyBox, ToastBox, FilePage, ModalHost })
+        foreach (FrameworkElement e in new FrameworkElement[] { TopBarBorder, StatusBorder, SideBorder, DrawStrip, SelBar, SelActBar, LayersCard, Bar3D, BusyBox, ToastBox, FilePage, ModalHost })
             e.LayoutTransform = t;
         View.FitInsetRight = 284 * s;
         View.FitInsetTop = 84 * s; // when centered, don't touch the top-left selection bar
         MinWidth = Math.Min(1100 * s, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(620 * s, SystemParameters.WorkArea.Height);
         View.Overlay?.InvalidateVisual();
+        FitSelBar();
     }
 
     internal void TestUiScale(double s) { ApplyUiScale(s); View.Fit(); }

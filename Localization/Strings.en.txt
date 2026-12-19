@@ -605,3 +605,45 @@ update.whats_new=What's new
 update.update=Update
 update.later=Later
 update.skip=Skip this version
+
+# --- 0.0.3 A ---
+file.saved_in=Saved “{0}”\nFolder: {1}
+file.replace_title=Replace the original file?
+file.replace_msg=“{0}” in {1} will be replaced with your edited picture.
+file.replace=Replace
+file.save_copy=Save as a new file…
+file.not_saved_ask=Not saved yet — you'll pick a name and folder when you save
+file.save_png_dlg=Save PNG…
+file.save_jpg_dlg=Save JPG…
+file.save_png_dlg_tip=Keeps transparency — choose a name and folder
+file.save_jpg_dlg_tip=Small file — choose a name and folder
+file.quick_save=Quick save
+file.quick_save_tip=Saves a {0} to {1} right away, under a new name — never replaces a file
+file.new=New…
+file.new_tip=A new, empty picture: pick a size and background
+file.paste_as_new=Paste as new picture
+file.paste_as_new_tip=Makes a new picture from the image you copied (for example a screenshot)
+# --- 0.0.3 C ---
+otool.hint_move=Drag to move, Ctrl+drag to rotate freely
+otool.hint_scale=Drag to resize
+otool.hint_gizmo=Drag to move, rings to rotate, corners to resize
+otool.merged=3D object added to layer
+otool.hint_enter=Enter: add to the layer
+# --- 0.0.3 D ---
+top.draw_shapes_tip=Brushes, text and shapes (B)
+panel.text_shapes=Text and shapes
+panel.fill_visible=Visible picture
+panel.objects_new_layer=New shapes on their own layer
+panel.objects_new_layer_tip=On: each new shape, line or 3D object gets a layer of its own. Off: it goes onto the selected layer.
+panel.collage_bg_custom=Pick your own color
+panel.collage_size_range=Width and height: {0}–{1} px
+panel.collage_photo=Selected photo
+panel.collage_zoom=Zoom
+panel.collage_rotation=Rotation
+panel.collage_reset_photo=Reset photo
+panel.collage_photo_help=Drag to move the photo. Use the handles to rotate and zoom, or the wheel (Shift+wheel rotates).
+tool.collage_rotate=Collage: rotate
+# --- 0.0.3 B ---
+b.obj_layer_hidden=“{0}” is hidden, so this went onto a new layer
+b.obj_layer_cant=“{0}” can't take drawings, so this went onto a new layer
+b.undo_merge_object=Draw onto layer

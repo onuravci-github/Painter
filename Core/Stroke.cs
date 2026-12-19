@@ -8,8 +8,8 @@ public enum BrushKind { Pencil, Brush, Marker, Spray, Eraser, Calligraphy, Oil, 
 
 public static class BrushDefs
 {
-    /// <summary>Order in the panel (Fill is added separately).</summary>
-    public static readonly BrushKind[] All = { BrushKind.Marker, BrushKind.Calligraphy, BrushKind.Oil, BrushKind.Watercolor, BrushKind.Brush, BrushKind.Pencil, BrushKind.Eraser, BrushKind.Pastel, BrushKind.Spray };
+    /// <summary>Order in the tool strip (Fill is added separately). The round brush is the basic one: first, and the default.</summary>
+    public static readonly BrushKind[] All = { BrushKind.Brush, BrushKind.Marker, BrushKind.Calligraphy, BrushKind.Oil, BrushKind.Watercolor, BrushKind.Pencil, BrushKind.Eraser, BrushKind.Pastel, BrushKind.Spray };
     public static string Name(BrushKind k) => k switch
     {
         BrushKind.Pencil => Loc.T("brush.pencil"), BrushKind.Brush => Loc.T("brush.round"), BrushKind.Marker => Loc.T("brush.marker"),
@@ -279,14 +279,16 @@ public sealed unsafe class Stroke : IDisposable
         keySat = esat > 1000 ? 65536 : Key(0.5f - esat);
         bristle = BrushTex.S(1.5f, 6f, hw); // so bristle gaps don't make a dashed line with a small oil brush
 
+        // the selection, and in a collage the cells (the frame / gaps are not drawn on)
+        var sel = CollageOps.DrawClip(d);
         clip = new SKPath(); clip.AddRect(d.CanvasRect);
-        if (d.Sel != null) clip = clip.Op(d.Sel, SKPathOp.Intersect) ?? new SKPath(d.Sel);
+        if (sel != null) clip = clip.Op(sel, SKPathOp.Intersect) ?? new SKPath(sel);
         clip.Transform(toLocal);
-        var cb0 = toLocal.MapRect(d.Sel != null ? SKRect.Intersect(d.Sel.Bounds, d.CanvasRect) : d.CanvasRect);
+        var cb0 = toLocal.MapRect(sel != null ? SKRect.Intersect(sel.Bounds, d.CanvasRect) : d.CanvasRect);
         bounds = Pix.Clip(SKRectI.Inflate(Pix.Out(cb0), 1, 1), W, H);
         bool axis = toLocal.SkewX == 0 && toLocal.SkewY == 0 && toLocal.Persp0 == 0 && toLocal.Persp1 == 0 && toLocal.ScaleX == 1 && toLocal.ScaleY == 1
                     && toLocal.TransX == MathF.Round(toLocal.TransX) && toLocal.TransY == MathF.Round(toLocal.TransY);
-        rectClip = d.Sel == null && axis;
+        rectClip = sel == null && axis;
         if (rectClip) bounds = Pix.Clip(Pix.Out(cb0), W, H);
         else
         {

@@ -26,6 +26,14 @@ public static partial class VecRender
     public static SKRect Box(VecInfo v) => Box(v.Pts[0], v.Pts[^1]);
     public static SKRect Box(SKPoint a, SKPoint b) => new(MathF.Min(a.X, b.X), MathF.Min(a.Y, b.Y), MathF.Max(a.X, b.X), MathF.Max(a.Y, b.Y));
 
+    /// <summary>Rotation of a shape around its box center (identity for lines/curves and unrotated shapes).</summary>
+    public static SKMatrix RotMatrix(VecInfo v)
+    {
+        if (v.Rot == 0 || IsLine(v.Kind)) return SKMatrix.Identity;
+        var b = Box(v);
+        return SKMatrix.CreateRotationDegrees(v.Rot, b.MidX, b.MidY);
+    }
+
     /// <summary>Check/cross: drawn with a thick, round-capped center line (filled: thick line; stroked: outer color + fill inside;
     /// stroke only: a single, thinner line — no hollow tube or seam).</summary>
     static bool IsTick(string k) => k is "check" or "cross";
@@ -50,8 +58,10 @@ public static partial class VecRender
             return p;
         }
         if (v.Kind == "curve") return Curve(v.Pts);
-        if (IsTick(v.Kind)) return TickPath(v.Kind, v.Pts[0], v.Pts[^1], StrokeW(v));
-        return ShapePath(v.Kind, v.Pts[0], v.Pts[^1], v.HasStroke ? MathF.Max(0.5f, v.Width) / 2 : 0);
+        var sp = IsTick(v.Kind) ? TickPath(v.Kind, v.Pts[0], v.Pts[^1], StrokeW(v))
+            : ShapePath(v.Kind, v.Pts[0], v.Pts[^1], v.HasStroke ? MathF.Max(0.5f, v.Width) / 2 : 0);
+        if (v.Rot != 0) sp.Transform(RotMatrix(v));
+        return sp;
     }
 
     static bool Stroked(VecInfo v) => IsLine(v.Kind) || IsTick(v.Kind) || v.HasStroke;

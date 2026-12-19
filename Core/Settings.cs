@@ -50,11 +50,16 @@ public sealed class Settings
     public string Language = "";
     /// <summary>Desktop notifications when something finishes while Painter is in the background.</summary>
     public bool Notifications = true;
+    /// <summary>New shapes, lines and 3D objects go on a layer of their own (false = onto the selected layer).</summary>
+    public bool ObjectsOnNewLayer = false;
     /// <summary>Daily check for a new version (installed copies only).</summary>
     public bool CheckForUpdatesAutomatically = true;
     public DateTime LastUpdateCheckUtc = DateTime.MinValue;
     /// <summary>"Skip this version" in the update notice.</summary>
     public string SkippedVersion = "";
+    /// <summary>Folder and format of the last picture export (Save PNG/JPG…, Quick save).</summary>
+    public string LastExportDir = "";
+    public string LastExportExt = ".png";
 
     public static string Dir => AppPaths.Data;
     public static string RecoveryDir => AppPaths.Recovery;

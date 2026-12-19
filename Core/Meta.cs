@@ -18,6 +18,8 @@ public sealed record Obj3DInfo(string Kind, SKColor Color, bool Gloss, float Yaw
 public sealed record Paint3D(SKColor Color, float Opacity, bool Erase, float Hard, float Yaw, float Pitch, float Roll, Dab3D[] Dabs)
 {
     public byte[] Mask { get; init; }
+    /// <summary>Camera distance of the painting view (strokes stored by pre-0.0.3 files used Obj3DRender.LegacyDist).</summary>
+    public float Dist { get; init; } = Obj3DRender.Dist;
 }
 
 /// <summary>Dab: center and radius on the screen of the painting view (ndc: x right, y up; x = X / (distance − Z)).</summary>
@@ -27,9 +29,9 @@ public readonly record struct Dab3D(float X, float Y, float R);
 /// Vector drawing layer (line, curve, 2D shape). Pts are in document coordinates.
 /// Kind: "line" (2 points), "curve" (3+ points, a smooth curve through them), or a shape name
 /// ("ellipse","rectangle","rounded_rect","triangle","star","heart","arrow","pentagon","hexagon","diamond","speech_bubble","lightning","crescent","check","cross").
-/// For shapes Pts = [corner A, corner B].
+/// For shapes Pts = [corner A, corner B]. Rot: rotation of a shape in degrees around its box center (lines/curves keep 0: their points are rotated).
 /// </summary>
-public sealed record VecInfo(string Kind, SKPoint[] Pts, SKColor Stroke, SKColor Fill, bool HasStroke, bool HasFill, float Width);
+public sealed record VecInfo(string Kind, SKPoint[] Pts, SKColor Stroke, SKColor Fill, bool HasStroke, bool HasFill, float Width, float Rot = 0);
 
 /// <summary>Stores 3D and vector data as text in the project file.</summary>
 public static class MetaJson
@@ -89,14 +91,14 @@ public static class MetaJson
                 float yaw = r1.ReadSingle(), pitch = r1.ReadSingle(), roll = r1.ReadSingle();
                 var dabs = new Dab3D[r1.ReadInt32()];
                 for (int j = 0; j < dabs.Length; j++) dabs[j] = new Dab3D(r1.ReadSingle(), r1.ReadSingle(), r1.ReadSingle());
-                tex = Obj3DRender.Bake(kind, tex, new Paint3D(col, op, er, hard, yaw, pitch, roll, dabs), size);
+                tex = Obj3DRender.Bake(kind, tex, new Paint3D(col, op, er, hard, yaw, pitch, roll, dabs) { Dist = Obj3DRender.LegacyDist }, size);
             }
             return tex;
         }
         catch { return null; }
     }
     public static string Save(VecInfo v) => v == null ? null : string.Join("|", v.Kind, C(v.Stroke), C(v.Fill), v.HasStroke ? "1" : "0", v.HasFill ? "1" : "0", F(v.Width),
-        string.Join(";", v.Pts.Select(p => F(p.X) + "," + F(p.Y))));
+        string.Join(";", v.Pts.Select(p => F(p.X) + "," + F(p.Y)))) + (v.Rot != 0 ? "|" + F(v.Rot) : "");
     static string F(float f) => f.ToString(System.Globalization.CultureInfo.InvariantCulture);
     static float P(string s) => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
 
@@ -131,7 +133,7 @@ public static class MetaJson
             var a = s.Split('|');
             a[0] = Kind(a[0]);
             var pts = a[6].Split(';', StringSplitOptions.RemoveEmptyEntries).Select(q => { var xy = q.Split(','); return new SKPoint(P(xy[0]), P(xy[1])); }).ToArray();
-            return new VecInfo(a[0], pts, SKColor.Parse(a[1]), SKColor.Parse(a[2]), a[3] == "1", a[4] == "1", P(a[5]));
+            return new VecInfo(a[0], pts, SKColor.Parse(a[1]), SKColor.Parse(a[2]), a[3] == "1", a[4] == "1", P(a[5]), a.Length > 7 && a[7].Length > 0 ? P(a[7]) : 0);
         }
         catch { return null; }
     }

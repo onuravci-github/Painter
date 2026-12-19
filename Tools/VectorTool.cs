@@ -11,6 +11,9 @@ namespace Painter;
 /// Drag on an empty spot (or anywhere with Ctrl): new shape; click an empty spot: drop the selection, or if nothing is selected, place a default-size shape.
 /// On the selected vector, drag the handles: edit points/corners; drag inside its box: move.
 /// Click an unselected vector: select it (dragging over it draws a new shape, so shapes can be drawn on top of shapes).
+/// The selected vector also has a rotate handle above its box (or drag just outside a corner of a shape).
+/// With Settings.ObjectsOnNewLayer off, a new vector stays editable on a temporary layer until it is finished
+/// (click elsewhere, Enter/Esc, tool change); then it is drawn into the layer that was selected (PendingObject).
 /// </summary>
 public sealed class VectorTool : Tool
 {
@@ -23,7 +26,8 @@ public sealed class VectorTool : Tool
     static VectorTool current;           // single instance (MainWindow.TVec); Restyle reads the selection from here
     public VectorTool() { current = this; }
 
-    enum Mode { None, Create, Point, Box, Move }
+    enum Mode { None, Create, Point, Box, Move, Rotate }
+    const int RotH = 100;    // hit value of the rotate handle
     Mode mode;
     bool active;
     DocState before;
@@ -36,9 +40,11 @@ public sealed class VectorTool : Tool
     SKPoint downDoc;
     Point downDip;
     int hit;                 // point index or box handle (0..7)
-    bool created, changed;
+    bool created, changed, hadSel;
+    readonly PendingObject pend = new();   // new vector waiting to be drawn into the selected layer
     Layer dismissed;         // layer whose handles are hidden (deselected); forgotten when the active layer changes
     Cursor cursor = Cursors.Cross;
+    float rotShown;
 
     // nudging with the arrow keys: consecutive presses merge into a single undo step
     Layer nudgeL; long nudgeId, nudgeT; float nudgeDx, nudgeDy;
@@ -85,6 +91,70 @@ public sealed class VectorTool : Tool
 
     static VecInfo Shift(VecInfo v, float dx, float dy) => v with { Pts = v.Pts.Select(q => new SKPoint(q.X + dx, q.Y + dy)).ToArray() };
 
+    /// <summary>Angle in (-180, 180].</summary>
+    public static float NormDeg(float a) { a %= 360; if (a > 180) a -= 360; if (a <= -180) a += 360; return a; }
+
+    static SKPoint RotVec(SKPoint d, float deg)
+    {
+        float r = deg * MathF.PI / 180, c = MathF.Cos(r), s = MathF.Sin(r);
+        return new SKPoint(d.X * c - d.Y * s, d.X * s + d.Y * c);
+    }
+
+    /// <summary>
+    /// The vector after a document-space change m (move/rotate/uniform scale/flip; any affine change for lines and curves).
+    /// Null if a shape can't express it (skew or non-uniform scale across its rotated axes).
+    /// </summary>
+    public static VecInfo Transform(VecInfo v, SKMatrix m)
+    {
+        if (v == null) return null;
+        if (VecRender.IsLine(v.Kind)) return v with { Pts = v.Pts.Select(m.MapPoint).ToArray() };
+        float a = m.ScaleX, b = m.SkewX, c = m.SkewY, d = m.ScaleY, det = a * d - b * c;
+        float tol = 1e-3f * MathF.Max(1, MathF.Max(MathF.Abs(a), MathF.Abs(c)));
+        var box = VecRender.Box(v);
+        var c0 = new SKPoint(box.MidX, box.MidY);
+        var c1 = m.MapPoint(c0);
+        if (det > 0 && MathF.Abs(a - d) < tol && MathF.Abs(b + c) < tol)
+        {
+            // rotation + uniform scale: the box keeps its shape, the shape's own rotation grows
+            float sc = MathF.Sqrt(det), th = MathF.Atan2(c, a) * 180 / MathF.PI;
+            return v with { Pts = v.Pts.Select(q => new SKPoint(c1.X + (q.X - c0.X) * sc, c1.Y + (q.Y - c0.Y) * sc)).ToArray(), Rot = NormDeg(v.Rot + th) };
+        }
+        if (det < 0 && MathF.Abs(a + d) < tol && MathF.Abs(b - c) < tol)
+        {
+            // mirror: m = s·R(θ)·flipY, and R(θ)·flipY·R(rot) = R(θ − rot)·flipY → the points are mirrored vertically in the box
+            float sc = MathF.Sqrt(-det), th = MathF.Atan2(c, a) * 180 / MathF.PI;
+            return v with { Pts = v.Pts.Select(q => new SKPoint(c1.X + (q.X - c0.X) * sc, c1.Y - (q.Y - c0.Y) * sc)).ToArray(), Rot = NormDeg(th - v.Rot) };
+        }
+        return null;
+    }
+
+    /// <summary>A shape resized in its own (rotated) frame: s maps the unrotated box to the new one; the opposite side stays in place.</summary>
+    public static VecInfo ScaleLocal(VecInfo v, SKMatrix s)
+    {
+        if (v == null) return null;
+        var q = v.Pts.Select(s.MapPoint).ToArray();
+        return v with { Pts = KeepAnchor(v, q) };
+    }
+
+    /// <summary>New points q of a rotated shape (given in its unrotated frame) are shifted so the shape rotates around the
+    /// old center: what stays fixed in the unrotated frame also stays fixed on the canvas.</summary>
+    static SKPoint[] KeepAnchor(VecInfo v, SKPoint[] q)
+    {
+        if (v.Rot == 0 || VecRender.IsLine(v.Kind)) return q;
+        var b0 = VecRender.Box(v); var bq = VecRender.Box(q[0], q[^1]);
+        var dc = new SKPoint(bq.MidX - b0.MidX, bq.MidY - b0.MidY);
+        var t = RotVec(dc, v.Rot) - dc;
+        return q.Select(p => p + t).ToArray();
+    }
+
+    /// <summary>Box (unrotated, document) of the vector's handles: the shape's box, or the bounds of a line's points.</summary>
+    static SKRect HBox(VecInfo v)
+    {
+        if (!VecRender.IsLine(v.Kind)) return VecRender.Box(v);
+        float l = v.Pts.Min(p => p.X), t = v.Pts.Min(p => p.Y), r = v.Pts.Max(p => p.X), b = v.Pts.Max(p => p.Y);
+        return new SKRect(l, t, r, b);
+    }
+
     /// <summary>Color rules: fill = the color; stroke = 35% darker if there is a fill, otherwise the color itself. If both are off, fill.</summary>
     static VecInfo Styled(string kind, SKPoint[] pts, SKColor color, float width, bool fill, bool stroke)
     {
@@ -94,6 +164,9 @@ public sealed class VectorTool : Tool
     }
 
     VecInfo NewInfo(SKPoint[] pts) => Styled(Kind, pts, W.Color, W.Settings.ShapeWidth, W.Settings.ShapeFill, W.Settings.ShapeStroke);
+
+    /// <summary>Redraws the layer with the given vector (doesn't record undo). keep: bitmap that must not be disposed (held by undo).</summary>
+    public static void Redraw(Doc d, Layer L, VecInfo v, SKBitmap keep) => Apply(d, L, v, keep);
 
     /// <summary>Redraws the layer with the given vector (doesn't record undo).</summary>
     static void Apply(Doc d, Layer L, VecInfo v, SKBitmap keep)
@@ -126,6 +199,7 @@ public sealed class VectorTool : Tool
     public static Layer Selected => current != null && current.active ? current.Sel().l : null;
 
     Point Dip(SKPoint p) => V.DocToDip(p);
+    static SKPoint BoxCenter(VecInfo v) { var b = VecRender.Box(v); return new SKPoint(b.MidX, b.MidY); }
 
     static SKPoint[] BoxCorners(SKRect r) => new SKPoint[]
     {
@@ -135,18 +209,58 @@ public sealed class VectorTool : Tool
 
     static Cursor BoxCursor(int i) => i switch { 0 or 4 => Cursors.SizeNWSE, 2 or 6 => Cursors.SizeNESW, 1 or 5 => Cursors.SizeNS, _ => Cursors.SizeWE };
 
-    /// <summary>Handle hit: the point index on a line, 0..7 on a shape; otherwise -1.</summary>
+    /// <summary>Box handles of a shape on the canvas (rotated with the shape).</summary>
+    static SKPoint[] Corners(VecInfo v)
+    {
+        var m = VecRender.RotMatrix(v);
+        return BoxCorners(VecRender.Box(v)).Select(m.MapPoint).ToArray();
+    }
+
+    /// <summary>Rotate handle: 30 DIP beyond the top edge's middle (away from the center).</summary>
+    Point RotDip(VecInfo v)
+    {
+        var b = HBox(v);
+        var m = VecRender.RotMatrix(v);
+        var c = Dip(m.MapPoint(new SKPoint(b.MidX, b.MidY))); var top = Dip(m.MapPoint(new SKPoint(b.MidX, b.Top)));
+        var dir = top - c;
+        if (dir.Length < 1) dir = new Vector(0, -1); else dir.Normalize();
+        return top + dir * 30;
+    }
+
+    /// <summary>For tests: rotate handle and center of the selected vector (DIP).</summary>
+    internal (Point handle, Point center)? RotHandle()
+    {
+        var (ed, v) = Sel();
+        if (ed == null) return null;
+        var b = HBox(v);
+        return (RotDip(v), Dip(VecRender.RotMatrix(v).MapPoint(new SKPoint(b.MidX, b.MidY))));
+    }
+
+    /// <summary>Handle hit: the point index on a line, 0..7 on a shape, RotH for rotation; otherwise -1.</summary>
     int HitHandle(VecInfo v, Point dip)
     {
         int best = -1; double bd = HitR + 0.5;
         if (VecRender.IsLine(v.Kind))
         {
             for (int i = 0; i < v.Pts.Length; i++) { double dd = Dist(Dip(v.Pts[i]), dip); if (dd < bd) { bd = dd; best = i; } }
+            if (best < 0 && Dist(RotDip(v), dip) < 11) return RotH;
             return best;
         }
-        var c = BoxCorners(VecRender.Box(v));
+        var c = Corners(v);
         for (int i = 0; i < 8; i++) { double dd = Dist(Dip(c[i]), dip); if (dd < bd) { bd = dd; best = i; } }
-        return best;
+        if (best >= 0) return best;
+        if (Dist(RotDip(v), dip) < 11) return RotH;
+        // just outside a corner: rotate
+        if (!InBox(v, V.DipToDoc(dip), 0))
+            for (int i = 0; i < 8; i += 2) { double dd = Dist(Dip(c[i]), dip); if (dd >= HitR && dd < 24) return RotH; }
+        return -1;
+    }
+
+    /// <summary>Is the document point inside the shape's (rotated) box, grown by pad?</summary>
+    static bool InBox(VecInfo v, SKPoint doc, float pad)
+    {
+        if (!VecRender.RotMatrix(v).TryInvert(out var inv)) return false;
+        return SKRect.Inflate(VecRender.Box(v), pad, pad).Contains(inv.MapPoint(doc));
     }
 
     /// <summary>Is it the selected vector's body (inside the box for a shape, near the line for a line)?</summary>
@@ -158,9 +272,7 @@ public sealed class VectorTool : Tool
             double tol = Math.Max(HitR, v.Width / 2 * V.DipPerDoc + 3) / V.DipPerDoc;
             return NearPath(g, doc, (float)tol);
         }
-        var r = VecRender.Box(v);
-        float pad = (float)(4 / V.DipPerDoc);
-        return SKRect.Inflate(r, pad, pad).Contains(doc);
+        return InBox(v, doc, (float)(4 / V.DipPerDoc));
     }
 
     static bool NearPath(SKPath g, SKPoint q, float tol)
@@ -293,6 +405,7 @@ public sealed class VectorTool : Tool
         if (p.Alt) { W.PickColorAt(p.Doc); return; }
         mode = Mode.None; created = changed = false; pick = null;
         downDoc = p.Doc; downDip = p.Dip;
+        hadSel = Sel().l != null;
 
         if (!p.Ctrl)                       // Ctrl: always a new shape
         {
@@ -300,11 +413,17 @@ public sealed class VectorTool : Tool
             if (ed != null)
             {
                 int h = HitHandle(v, p.Dip);
+                if (h == RotH) { Begin(ed, v, Mode.Rotate); hit = h; return; }
                 if (h >= 0) { Begin(ed, v, VecRender.IsLine(v.Kind) ? Mode.Point : Mode.Box); hit = h; return; }
             }
             var top = VectorAt(p.Doc);
             if (OnSelectedBody(ed, v, top, p.Doc)) { Begin(ed, v, Mode.Move); return; }
             pick = top;
+        }
+        // pressed elsewhere: a new vector waiting for its layer is finished first
+        if (pick == null || !pend.Is(pick))
+        {
+            if (FinishPending() && !p.Ctrl) pick = VectorAt(p.Doc);
         }
         before = D.Capture();
         mode = Mode.Create;
@@ -347,11 +466,27 @@ public sealed class VectorTool : Tool
             var nb = L.DocBounds; nb.Union(old);
             D.NotifyPixels(nb);
         }
+        else if (mode == Mode.Rotate)
+        {
+            var b = HBox(start);
+            var c = VecRender.RotMatrix(start).MapPoint(new SKPoint(b.MidX, b.MidY));
+            float a0 = MathF.Atan2(downDoc.Y - c.Y, downDoc.X - c.X), a1 = MathF.Atan2(p.Doc.Y - c.Y, p.Doc.X - c.X);
+            float ang = (a1 - a0) * 180 / MathF.PI;
+            bool line = VecRender.IsLine(start.Kind);
+            float tgt = (line ? 0 : start.Rot) + ang;
+            if (p.Shift) tgt = MathF.Round(tgt / 15) * 15;
+            else foreach (var s in new[] { -180f, -90f, 0f, 90f, 180f }) if (Math.Abs(tgt - s) < 2.5f) tgt = s;
+            rotShown = line ? tgt : NormDeg(tgt);
+            var nv = line
+                ? start with { Pts = start.Pts.Select(q => c + RotVec(q - c, tgt)).ToArray() }
+                : start with { Rot = NormDeg(tgt) };
+            Apply(D, L, nv, startBmp);
+        }
         else
         {
             var nv = mode == Mode.Point
                 ? start with { Pts = MovePoint(start.Pts, hit, start.Pts[hit] + delta, p.Shift) }
-                : start with { Pts = MoveBox(start, hit, delta, p.Shift) };
+                : start with { Pts = KeepAnchor(start, MoveBox(start, hit, RotVec(delta, -start.Rot), p.Shift)) };
             Apply(D, L, nv, startBmp);
         }
         changed = true;
@@ -363,6 +498,7 @@ public sealed class VectorTool : Tool
     {
         var bmp = VecRender.Render(v, out var o);
         L = new Layer { Name = VecRender.Name(v.Kind), Bmp = bmp, Xf = DocOps.T(o.X, o.Y), Vec = v };
+        if (!W.Settings.ObjectsOnNewLayer && before != null) { pend.Begin(D, D.Active, before); pend.L = L; }
         int at = D.Active != null ? D.ActiveIndex + 1 : D.Layers.Count;
         D.Layers.Insert(at, L);
         D.Active = L;
@@ -421,19 +557,20 @@ public sealed class VectorTool : Tool
         mode = Mode.None;
         if (m == Mode.Create)
         {
-            if (created) DocOps.Commit(D, VecRender.Name(Kind), before);
+            if (created) { DocOps.Commit(D, VecRender.Name(Kind), before); TrackPending(L); }
             else if (pick != null) { dismissed = null; DocOps.SetActive(D, pick); }   // select the clicked vector
-            else if (Sel().l != null) dismissed = D.Active;                        // clicked on empty space: drop the selection
+            else if (hadSel) { if (Sel().l != null) dismissed = D.Active; }         // clicked on empty space: drop the selection
             else if (Dist(downDip, p.Dip) < 4) DropDefault();                      // click with no selection: default-size shape
             before = null; L = null; pick = null;
             V.Overlay.InvalidateVisual();
             Hover(p);
             return;
         }
-        if (m is Mode.Point or Mode.Box or Mode.Move && changed && L != null)
+        if (m is Mode.Point or Mode.Box or Mode.Move or Mode.Rotate && changed && L != null)
         {
-            string name = m == Mode.Move ? MoveName(start.Kind) : VecRender.IsLine(start.Kind) ? (start.Kind == "curve" ? Loc.T("vtool.edit_curve") : Loc.T("vtool.edit_line")) : Loc.T("vtool.resize_shape");
+            string name = m == Mode.Move ? MoveName(start.Kind) : m == Mode.Rotate ? Loc.T("xform.rotate") : VecRender.IsLine(start.Kind) ? (start.Kind == "curve" ? Loc.T("vtool.edit_curve") : Loc.T("vtool.edit_line")) : Loc.T("vtool.resize_shape");
             D.Undo.Push(new StateStep(name, before, D.Capture()));
+            TrackPending(L);
             D.NotifyAll();
         }
         before = null; start = null; startBmp = null; startRaw = null;
@@ -453,6 +590,27 @@ public sealed class VectorTool : Tool
         var b = new SKPoint(c.X + s / 2, line ? c.Y : c.Y + s / 2);
         Insert(NewInfo(CreatePoints(a, b, false)));
         DocOps.Commit(D, VecRender.Name(Kind), before);
+        TrackPending(L);
+    }
+
+    void TrackPending(Layer l) { if (pend.Is(l)) pend.Track(); }
+
+    /// <summary>
+    /// Draws a new vector that is waiting for its layer into the layer that was selected when it was made (one undo step).
+    /// Returns true if something was merged.
+    /// </summary>
+    public bool FinishPending()
+    {
+        if (!pend.Waiting) return false;
+        var l = pend.L;
+        if (mode != Mode.None && L == l) return false;                       // being edited right now
+        if (pend.D != D || l == null || !D.Layers.Contains(l) || l.Vec == null) { pend.Reset(); return false; }
+        var msg = pend.Finish(VecRender.Name(l.Vec.Kind));
+        if (dismissed == l) dismissed = null;
+        if (msg != null) W.Toast(msg);
+        V.InvalidateAll();
+        V.Overlay.InvalidateVisual();
+        return true;
     }
 
     void Hover(ToolInput p)
@@ -462,7 +620,8 @@ public sealed class VectorTool : Tool
         {
             var (ed, v) = Sel();
             int h = ed != null ? HitHandle(v, p.Dip) : -1;
-            if (h >= 0) c = VecRender.IsLine(v.Kind) ? Cursors.Hand : BoxCursor(h);
+            if (h == RotH) c = Cursors.Hand;
+            else if (h >= 0) c = VecRender.IsLine(v.Kind) ? Cursors.Hand : v.Rot == 0 ? BoxCursor(h) : Handles.CursorFor(Dip(BoxCenter(v)), Dip(Corners(v)[h]));
             else
             {
                 var top = VectorAt(p.Doc);
@@ -482,12 +641,19 @@ public sealed class VectorTool : Tool
         var a = D?.Active;
         if (a?.Vec != null) dismissed = a;
         nudgeL = null;
+        if (D != null) FinishPending();
     }
 
     public override bool Key(Key k, ModifierKeys m)
     {
         var (ed, v) = Sel();
-        if (k == System.Windows.Input.Key.Escape && ed != null) { dismissed = ed; V.Overlay.InvalidateVisual(); return true; }
+        if ((k == System.Windows.Input.Key.Enter || k == System.Windows.Input.Key.Return) && mode == Mode.None && pend.Waiting) { if (FinishPending()) return true; }
+        if (k == System.Windows.Input.Key.Escape && ed != null)
+        {
+            dismissed = ed;
+            if (mode == Mode.None) FinishPending();
+            V.Overlay.InvalidateVisual(); return true;
+        }
         if (ed == null || mode != Mode.None) return false;
         float step = m.HasFlag(ModifierKeys.Shift) ? 10 : 1;
         (float dx, float dy) = k switch
@@ -511,6 +677,7 @@ public sealed class VectorTool : Tool
         var nb = ed.DocBounds; nb.Union(old);
         D.NotifyPixels(nb);
         DocOps.Commit(D, MoveName(v.Kind), b);
+        TrackPending(ed);
         nudgeL = ed; nudgeId = D.Undo.CurrentId; nudgeT = now; nudgeDx = dx; nudgeDy = dy;
         V.Overlay.InvalidateVisual();
         return true;
@@ -568,17 +735,37 @@ public sealed class VectorTool : Tool
                 var mid = Dip(new SKPoint((v.Pts[0].X + v.Pts[1].X) / 2, (v.Pts[0].Y + v.Pts[1].Y) / 2));
                 OverlayView.Pill(dc, V, $"{Math.Round(SKPoint.Distance(v.Pts[0], v.Pts[1]))} px", new Point(mid.X, mid.Y + 26));
             }
+            if (mode != Mode.Create) DrawRotHandle(dc, v, Dip(new SKPoint(HBox(v).MidX, HBox(v).Top)));
+            if (mode == Mode.Rotate) { var hb = HBox(v); var bm = Dip(new SKPoint(hb.MidX, hb.Bottom)); OverlayView.Pill(dc, V, $"{Math.Round(rotShown)}°", new Point(bm.X, bm.Y + 26)); }
             return;
         }
         var r = VecRender.Box(v);
-        var a = Dip(new SKPoint(r.Left, r.Top)); var b = Dip(new SKPoint(r.Right, r.Bottom));
-        var rect = new Rect(a, b);
-        dc.DrawRectangle(null, GuideWhite, rect);
-        dc.DrawRectangle(null, AccentDash, rect);
-        var cs = BoxCorners(r);
+        var cs = Corners(v);
+        var frame = new StreamGeometry();
+        using (var ctx = frame.Open())
+        {
+            ctx.BeginFigure(Dip(cs[0]), false, true);
+            ctx.LineTo(Dip(cs[2]), true, false); ctx.LineTo(Dip(cs[4]), true, false); ctx.LineTo(Dip(cs[6]), true, false);
+        }
+        frame.Freeze();
+        dc.DrawGeometry(null, GuideWhite, frame);
+        dc.DrawGeometry(null, AccentDash, frame);
+        if (mode != Mode.Create) DrawRotHandle(dc, v, Dip(cs[1]));
         for (int i = 0; i < 8; i++) OverlayView.Handle(dc, Dip(cs[i]), false, i % 2 == 0 ? 10 : 8);
+        double low = cs.Max(q => Dip(q).Y);
+        var mid2 = Dip(BoxCenter(v));
         if (mode is Mode.Box or Mode.Create)
-            OverlayView.Pill(dc, V, $"{Math.Round(r.Width)} × {Math.Round(r.Height)}", new Point((a.X + b.X) / 2, b.Y + 26));
+            OverlayView.Pill(dc, V, $"{Math.Round(r.Width)} × {Math.Round(r.Height)}", new Point(mid2.X, low + 26));
+        else if (mode == Mode.Rotate)
+            OverlayView.Pill(dc, V, $"{Math.Round(rotShown)}°", new Point(mid2.X, low + 26));
+    }
+
+    void DrawRotHandle(DrawingContext dc, VecInfo v, Point from)
+    {
+        var rp = RotDip(v);
+        dc.DrawLine(OverlayView.AccentPen, from, rp);
+        dc.DrawEllipse(Brushes.White, OverlayView.AccentPen, rp, 6.5, 6.5);
+        dc.DrawEllipse(OverlayView.Accent, null, rp, 2.2, 2.2);
     }
 
     // ===================== style =====================
@@ -604,11 +791,12 @@ public sealed class VectorTool : Tool
         if (d == null || L == null || t == null || !t.active || t.V?.Doc != d || t.mode != Mode.None) return;
         var (sel, v) = t.Sel();
         if (sel != L || v == null) return;
-        var nv = Styled(v.Kind, v.Pts, color, width, fill, stroke);
+        var nv = Styled(v.Kind, v.Pts, color, width, fill, stroke) with { Rot = v.Rot };
         if (SameLook(v, nv)) return;
         var before = d.Capture();
         Apply(d, L, nv, L.Bmp);
         DocOps.Commit(d, Loc.T("vtool.shape_style"), before);
+        t.TrackPending(L);
         t.V.Overlay?.InvalidateVisual();
     }
 }

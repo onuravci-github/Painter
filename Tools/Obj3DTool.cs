@@ -19,11 +19,21 @@ public sealed class Obj3DTool : Tool
     /// <summary>Visible radius of the object / box side (Obj3DRender fits the bounding sphere into 86% of the box).</summary>
     const double SilR = 0.43;
 
-    enum Mode { None, Place, Rotate }
+    enum Mode { None, Place, Rotate, Move, Scale }
     Mode mode;
-    /// <summary>Parts of the rotation gizmo: inside is free (trackball), outer ring rolls, X/Y/Z rings rotate on a single axis.</summary>
-    enum GizmoPart { None, Free, Roll, X, Y, Z }
+    /// <summary>Parts of the gizmo: the object's body moves it (Ctrl: free rotation), the rest of the sphere is free rotation
+    /// (trackball), the outer ring rolls, X/Y/Z rings rotate on a single axis, corner handles resize.</summary>
+    enum GizmoPart { None, Free, Roll, X, Y, Z, Body, Scale }
     GizmoPart gizHover, gizDrag;
+    int scaleCorner;          // grabbed corner handle (0..3: TL, TR, BR, BL of the layer square)
+    SKMatrix xf0;             // layer transform at the start of a move/resize
+    SKPoint downDoc, scaleC;  // press point / resize center (document)
+    float scaleD0;            // distance press point ↔ center
+    SKMatrix baseXf;          // layer transform of the full-size rendering while rotating (live frames are smaller and scaled up)
+    bool renderQueued; readonly System.Diagnostics.Stopwatch sinceRender = new();
+    /// <summary>Timings of the last rotation drag (for measurement).</summary>
+    public static double LastLiveAvgMs, LastLiveMaxMs, LastFinalMs; public static int LastLiveFrames, LastLiveSide;
+    double liveSum, liveMax; int liveN;
     Vector gizTan;   // when an axis ring is grabbed: the on-screen (dip) shift of a 1 radian rotation
     bool ringTurn;   // ring facing the screen: rotates with the cursor's angle around the center (like roll)
     float ringSign;
@@ -45,13 +55,88 @@ public sealed class Obj3DTool : Tool
     ImageSource ghost; (string, SKColor, bool, int, float, float) ghostKey;
 
     public override bool HoverOverlay => true;
-    public override Cursor Cursor => mode == Mode.Rotate || (mode == Mode.None && (hot != null || gizHover != GizmoPart.None)) ? RotateCursor(V?.Dpi ?? 1) : Cursors.Cross;
+    public override Cursor Cursor
+    {
+        get
+        {
+            var g = mode == Mode.None ? gizHover : gizDrag;
+            if (mode == Mode.Move || (mode == Mode.None && g == GizmoPart.Body && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))) return Cursors.SizeAll;
+            if (mode == Mode.Scale || (mode == Mode.None && g == GizmoPart.Scale)) return scaleCorner % 2 == 0 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            if (mode == Mode.None && g == GizmoPart.None && hot != null) return Cursors.SizeAll; // unselected object: dragging moves it
+            return mode == Mode.Rotate || (mode == Mode.None && g != GizmoPart.None) ? RotateCursor(V?.Dpi ?? 1) : Cursors.Cross;
+        }
+    }
 
     public override void Activate() { hot = null; mode = Mode.None; gizHover = GizmoPart.None; dismissed = null; }
     public override void Deactivate()
     {
         if (mode == Mode.Rotate) Finish();
+        else if (mode is Mode.Move or Mode.Scale) EndTransform();
         mode = Mode.None; hot = null; rl = null; before = null; live = null;
+        CommitPending(null);
+    }
+
+    // ---------------- objects on the current layer (Settings.ObjectsOnNewLayer == false) ----------------
+
+    /// <summary>New objects that will be merged into a layer when finished: object layer → target layer. Kept after merging, so that
+    /// if the merge is undone the object is editable again and is merged once more when finished.</summary>
+    static readonly ConditionalWeakTable<Layer, Layer> pending = new();
+
+    static bool Plain(Layer L) => L != null && L.Obj3D == null && L.Text == null && L.Vec == null && L.FloatOf == null;
+
+    /// <summary>Is L a new object waiting to be merged into its layer?</summary>
+    bool IsPending(Layer L) => L != null && pending.TryGetValue(L, out var t) && D.Layers.Contains(t) && Plain(t);
+
+    /// <summary>Merges the waiting new objects (except keep) into their layers, each as one undo step. Returns true if any was merged.</summary>
+    internal bool CommitPending(Layer keep)
+    {
+        if (D == null) return false;
+        bool any = false;
+        foreach (var L in D.Layers.ToList())
+        {
+            if (L == keep || L.Obj3D == null || !pending.TryGetValue(L, out var target)) continue;
+            if (!D.Layers.Contains(target) || !Plain(target)) { pending.Remove(L); continue; } // the layer is gone: stays a separate object
+            MergeInto(D, L, target);
+            any = true;
+        }
+        if (any) { hot = null; gizHover = GizmoPart.None; V?.UpdateCursor(); V?.InvalidateAll(); V?.Overlay.InvalidateVisual(); }
+        return any;
+    }
+
+    /// <summary>Draws the object layer onto the target layer (the target grows if needed; a background layer stays canvas-sized)
+    /// and removes the object layer. One undo step.</summary>
+    internal static void MergeInto(Doc d, Layer obj, Layer target)
+    {
+        if (!target.Xf.TryInvert(out var inv)) return;
+        var before = d.Capture();
+        var cur = new SKRectI(0, 0, target.Bmp.Width, target.Bmp.Height);
+        var nr = cur;
+        if (obj.Visible && !target.IsBackground)
+        {
+            var ob = obj.ContentDocBounds();
+            if (!ob.IsEmpty)
+            {
+                nr = SKRectI.Union(cur, SKRectI.Inflate(Pix.Out(inv.MapRect(ob)), 1, 1));
+                if (nr.Width > 16384 || nr.Height > 16384) nr = SKRectI.Intersect(nr, SKRectI.Inflate(cur, 8192 - cur.Width / 2, 8192 - cur.Height / 2));
+            }
+        }
+        var nb = Pix.New(nr.Width, nr.Height);
+        Pix.Copy(target.Bmp, cur, nb, -nr.Left, -nr.Top);
+        if (obj.Visible)
+        {
+            using var c = new SKCanvas(nb);
+            using var p = new SKPaint();
+            // document → new target pixels
+            var m = DocOps.Mul(DocOps.T(-nr.Left, -nr.Top), inv);
+            Render.DrawLayer(c, obj, m, 1f / Math.Max(1e-4f, target.Scale), false, p, obj.Opacity, true);
+        }
+        target.Bmp = nb;
+        target.Xf = DocOps.Mul(target.Xf, DocOps.T(nr.Left, nr.Top));
+        target.TouchAll();
+        bool wasActive = d.Active == obj;
+        d.Layers.Remove(obj);
+        if (wasActive || !d.Layers.Contains(d.Active)) d.Active = target;
+        DocOps.Commit(d, Loc.T("otool.merged"), before);
     }
 
     // ---------------- rendered bitmaps ----------------
@@ -184,20 +269,40 @@ public sealed class Obj3DTool : Tool
     public override void Down(ToolInput p)
     {
         if (p.Alt) { W.PickColorAt(p.Doc); return; }
-        downDip = lastDip = p.Dip; moved = false;
+        downDip = lastDip = p.Dip; moved = false; downDoc = p.Doc;
         // first the selected object's gizmo (the rings extend beyond the object), then the object under the mouse
         var A = Sel();
         var g = A != null ? GizmoHit(A, p.Dip) : GizmoPart.None;
         var L = g != GizmoPart.None ? A : HitObj(p.Doc);
         wasSel = A != null;
+        // clicking anything other than the waiting new object finishes it (merged into its layer)
+        if (CommitPending(L))
+        {
+            if (L == null) { wasSel = true; mode = Mode.Place; a = b = p.Doc; V.Overlay.InvalidateVisual(); return; }
+            A = Sel(); g = A == L ? GizmoHit(A, p.Dip) : GizmoPart.None;
+        }
+        if (L != null && g == GizmoPart.None) g = Inside(L, p.Doc, 0) ? GizmoPart.Body : GizmoPart.Free;
+        if (L != null && g == GizmoPart.Body && p.Ctrl) g = GizmoPart.Free;
+        if (L != null && g is GizmoPart.Body or GizmoPart.Scale)
+        {
+            dismissed = null;
+            if (D.Active != L) DocOps.SetActive(D, L);
+            mode = g == GizmoPart.Body ? Mode.Move : Mode.Scale; rl = L; before = D.Capture(); xf0 = L.Xf;
+            gizDrag = g; gizHover = g; hot = L;
+            scaleC = L.Xf.MapPoint(new SKPoint(L.Bmp.Width / 2f, L.Bmp.Height / 2f));
+            scaleD0 = Math.Max(1e-3f, SKPoint.Distance(p.Doc, scaleC));
+            V.UpdateCursor(); V.Overlay.InvalidateVisual();
+            return;
+        }
         if (L != null)
         {
             dismissed = null;
-            if (g == GizmoPart.None) g = GizmoPart.Free;
             if (D.Active != L) DocOps.SetActive(D, L);
             mode = Mode.Rotate; rl = L; before = D.Capture(); cur = L.Obj3D; live = null; rollMode = p.Shift;
+            liveSum = liveMax = 0; liveN = 0; renderQueued = false;
             gizDrag = g; gizHover = g;
             (pendPainted, pendXf) = Adopt(L, ref cur);   // applied at the first live render (so it doesn't jump on press)
+            baseXf = pendXf ?? L.Xf;
             rot = M3.Euler(cur.Yaw, cur.Pitch, cur.Roll);
             if (g is GizmoPart.X or GizmoPart.Y or GizmoPart.Z)
             {
@@ -237,15 +342,34 @@ public sealed class Obj3DTool : Tool
     {
         if (mode == Mode.None)
         {
+            // the waiting new object is no longer the active layer (another layer was picked): finish it
+            if (D.Active != null && D.Layers.Any(l => l != D.Active && l.Obj3D != null && IsPending(l))) CommitPending(D.Active);
             var A = Sel();
+            int corner0 = scaleCorner;
             var g = A != null ? GizmoHit(A, p.Dip) : GizmoPart.None;
-            if (g != gizHover) { gizHover = g; V.UpdateCursor(); V.Overlay.InvalidateVisual(); }
+            if (g != gizHover || corner0 != scaleCorner) { gizHover = g; V.UpdateCursor(); V.Overlay.InvalidateVisual(); }
             SetHot(g != GizmoPart.None ? A : HitObj(p.Doc));
             return;
         }
         if (!p.Left) return;
         if (!moved && Dist(p.Dip, downDip) > 3) moved = true;
         if (mode == Mode.Place) { b = p.Doc; V.Overlay.InvalidateVisual(); return; }
+        if (mode is Mode.Move or Mode.Scale)
+        {
+            if (!moved || rl == null) return;
+            var old = rl.DocBounds;
+            if (mode == Mode.Move) rl.Xf = DocOps.Mul(DocOps.T(p.Doc.X - downDoc.X, p.Doc.Y - downDoc.Y), xf0);
+            else
+            {
+                float s = SKPoint.Distance(p.Doc, scaleC) / scaleD0;
+                float side = Math.Max(rl.Bmp.Width, rl.Bmp.Height) * Math.Max(1e-4f, Scale(xf0));
+                s = Math.Max(s, MinSide / Math.Max(1f, side));
+                rl.Xf = DocOps.Mul(DocOps.Mul(DocOps.T(scaleC.X, scaleC.Y), DocOps.Mul(SKMatrix.CreateScale(s, s), DocOps.T(-scaleC.X, -scaleC.Y))), xf0);
+            }
+            V.InvalidateDocRect(SKRect.Union(old, rl.DocBounds));
+            V.Overlay.InvalidateVisual();
+            return;
+        }
 
         // rotate
         double ang = Angle(p.Dip);
@@ -287,21 +411,58 @@ public sealed class Obj3DTool : Tool
             rot = rot.Orthonormal();
             var (y, pi, r) = rot.ToEuler();
             cur = cur with { Yaw = y, Pitch = pi, Roll = r };
-            Show(Obj3DRender.Render(cur, Obj3DRender.Quality(cur.Size, true)));
+            QueueRender();
         }
         lastAng = ang; lastDip = p.Dip;
     }
 
-    /// <summary>Puts the live image on the layer (intermediate bitmaps don't enter the undo history; they are disposed).</summary>
-    void Show(SKBitmap nb)
+    static float Scale(SKMatrix m) => MathF.Sqrt(MathF.Abs(m.ScaleX * m.ScaleY - m.SkewX * m.SkewY));
+
+    /// <summary>Side of the live (drag) rendering: about 90% of the object's on-screen size in device pixels, at most 640 —
+    /// the full-size image is rendered on release.</summary>
+    public static int LiveSide(int size, double screenPx) => (int)Math.Round(Math.Clamp(Math.Min(size, screenPx * 0.9), Math.Min(size, 160), Math.Min(size, 640)));
+    /// <summary>Supersampling of the live rendering (smooth edges for small images).</summary>
+    public static int LiveSS(int side) => side <= 480 ? 2 : 1;
+
+    /// <summary>Live rendering at low priority, so consecutive mouse moves coalesce into one frame (the newest pose); still renders
+    /// at least every 40 ms if events keep pouring in.</summary>
+    void QueueRender()
+    {
+        if (!sinceRender.IsRunning || sinceRender.ElapsedMilliseconds > 40) { RenderLive(); return; }
+        if (renderQueued) return;
+        renderQueued = true;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            if (!renderQueued) return;
+            renderQueued = false;
+            if (mode == Mode.Rotate && rl != null) RenderLive();
+        }));
+    }
+
+    void RenderLive()
+    {
+        renderQueued = false;
+        var t0 = System.Diagnostics.Stopwatch.StartNew();
+        double screen = cur.Size * Scale(baseXf) * V.DipPerDoc * V.Dpi;
+        int n = LiveSide(cur.Size, screen);
+        Show(Obj3DRender.Render(cur with { Size = n }, LiveSS(n)), n);
+        double ms = t0.Elapsed.TotalMilliseconds; liveSum += ms; liveMax = Math.Max(liveMax, ms); liveN++;
+        LastLiveSide = n;
+        sinceRender.Restart();
+    }
+
+    /// <summary>Puts the live image (side n, shown scaled up to the object's size) on the layer (intermediate bitmaps don't enter
+    /// the undo history; they are disposed).</summary>
+    void Show(SKBitmap nb, int n)
     {
         var old = live;
-        if (pendXf is SKMatrix px)
+        if (pendXf != null)
         {
-            rl.Xf = px; pendXf = null;
+            pendXf = null;
             if (pendPainted) { W.Toast(PaintedMsg); pendPainted = false; }
         }
-        rl.Bmp = Mine(nb); rl.Obj3D = cur; live = nb;
+        rl.Xf = n == cur.Size ? baseXf : DocOps.Mul(baseXf, SKMatrix.CreateScale(cur.Size / (float)n, cur.Size / (float)n));
+        rl.Bmp = nb; rl.Obj3D = cur; live = nb;
         rl.TouchAll();
         D.NotifyPixels(rl.DocBounds);
         V.Overlay.InvalidateVisual();
@@ -315,6 +476,7 @@ public sealed class Obj3DTool : Tool
         if (m == Mode.Place && !moved && wasSel) { dismissed = D.Active; m = Mode.None; mode = Mode.None; }
         if (m == Mode.Place) Place();
         else if (m == Mode.Rotate) Finish();
+        else if (m is Mode.Move or Mode.Scale) EndTransform();
         mode = Mode.None;
         rl = null; before = null; live = null; gizDrag = GizmoPart.None;
         if (m != Mode.None)
@@ -329,8 +491,17 @@ public sealed class Obj3DTool : Tool
 
     public override bool Key(Key k, ModifierKeys m)
     {
+        if (k == System.Windows.Input.Key.Enter && mode == Mode.None && CommitPending(null)) return true;
+        if (k == System.Windows.Input.Key.Escape && mode is Mode.Move or Mode.Scale)
+        {
+            if (rl != null && before != null) { rl.Xf = xf0; V.InvalidateAll(); }
+            mode = Mode.None; rl = null; before = null;
+            V.Overlay.InvalidateVisual();
+            return true;
+        }
         if (k == System.Windows.Input.Key.Escape && mode == Mode.Rotate)
         {
+            renderQueued = false;
             // cancel the rotation: return to the initial state
             var lv = live; live = null;
             if (before != null) D.Restore(before);
@@ -346,15 +517,59 @@ public sealed class Obj3DTool : Tool
 
     void Finish()
     {
+        renderQueued = false;
+        bool painted = pendPainted;
         pendXf = null; pendPainted = false;
-        if (rl == null || !moved || live == null) return;
+        if (rl == null || !moved) return;
+        var o = rl.Obj3D;
+        if (live == null && o != null && o.Yaw == cur.Yaw && o.Pitch == cur.Pitch && o.Roll == cur.Roll) return; // didn't turn
+        if (painted && live == null) W.Toast(PaintedMsg);
+        var t0 = System.Diagnostics.Stopwatch.StartNew();
         var fin = Mine(Obj3DRender.Render(cur));
+        LastFinalMs = t0.Elapsed.TotalMilliseconds;
+        LastLiveAvgMs = liveN > 0 ? liveSum / liveN : 0; LastLiveMaxMs = liveMax; LastLiveFrames = liveN;
         var old = live;
-        rl.Bmp = fin; rl.Obj3D = cur;
+        rl.Xf = baseXf; rl.Bmp = fin; rl.Obj3D = cur;
         rl.TouchAll();
-        old.Dispose(); live = null;
+        old?.Dispose(); live = null;
         DocOps.Commit(D, Loc.T("otool.rotate"), before);
     }
+
+    /// <summary>End of a move/resize drag: one undo step. After resizing, the object is rendered again at its new size (sharp),
+    /// unless it was painted over in a way that re-rendering would lose.</summary>
+    void EndTransform()
+    {
+        if (rl == null || !moved || rl.Xf.Equals(xf0)) return;
+        bool resize = mode == Mode.Scale;
+        if (resize && rl.Obj3D != null)
+        {
+            var info = rl.Obj3D;
+            var keepXf = rl.Xf;
+            rl.Xf = xf0; // Adopt works on the layer as it was before the drag
+            var (painted, axf) = Adopt(rl, ref info);
+            var start = axf ?? xf0;
+            rl.Xf = keepXf;
+            if (!painted)
+            {
+                // total transform = drag scale (around the center) ∘ start
+                var dragM = DocOps.Mul(keepXf, Inv(xf0));
+                var full = DocOps.Mul(dragM, start);
+                int n = (int)Math.Clamp(MathF.Round(info.Size * Scale(full)), 16, MaxRender);
+                if (n != info.Size || axf != null)
+                {
+                    var ni = info with { Size = n };
+                    rl.Bmp = Mine(Obj3DRender.Render(ni));
+                    rl.Obj3D = ni;
+                    rl.Xf = DocOps.Mul(full, SKMatrix.CreateScale(info.Size / (float)n, info.Size / (float)n));
+                    rl.TouchAll();
+                }
+            }
+        }
+        D.Undo.Push(new StateStep(resize ? Loc.T("xform.resize") : Loc.T("xform.move"), before, D.Capture()));
+        D.NotifyAll();
+    }
+
+    static SKMatrix Inv(SKMatrix m) => m.TryInvert(out var i) ? i : SKMatrix.Identity;
 
     SKRect PlaceBox()
     {
@@ -383,6 +598,9 @@ public sealed class Obj3DTool : Tool
                           : DocOps.Mul(DocOps.T(box.Left, box.Top), SKMatrix.CreateScale(sc, sc));
         var bf = D.Capture();
         var L = new Layer { Name = Obj3DRender.Name(Kind), Bmp = bmp, Xf = xf, Obj3D = info };
+        // objects on the current layer: the object stays editable on a temporary layer above it until finished, then it is merged
+        var target = D.Active;
+        if (!W.Settings.ObjectsOnNewLayer && Plain(target) && target.Visible) pending.AddOrUpdate(L, target);
         D.Layers.Insert(D.ActiveIndex + 1, L);
         D.Active = L;
         DocOps.Commit(D, Loc.T("otool.shape"), bf);
@@ -416,11 +634,11 @@ public sealed class Obj3DTool : Tool
             var tl = V.DocToDip(new SKPoint(box.Left, box.Top)); var br = V.DocToDip(new SKPoint(box.Right, box.Bottom));
             var r = new Rect(tl, br);
             // ghost: rendered close to the box's on-screen size (at most 768 px, cached in steps of 64)
-            int want = (int)Math.Clamp(Math.Ceiling(r.Width * V.Dpi / 64) * 64, 64, 768);
+            int want = (int)Math.Clamp(Math.Ceiling(r.Width * V.Dpi / 64) * 64, 64, 512);
             var key = (Kind, W.Color, Gloss, want, W.Settings.LightX, W.Settings.LightY);
             if (ghost == null || ghostKey != key)
             {
-                using var g = Obj3DRender.Render(NewInfo(want), 2);
+                using var g = Obj3DRender.Render(NewInfo(want), want <= 384 ? 2 : 1);
                 ghost = Pix.ToBitmapSource(g); ghostKey = key;
             }
             dc.PushOpacity(0.8);
@@ -432,7 +650,7 @@ public sealed class Obj3DTool : Tool
             return;
         }
 
-        if (mode == Mode.Rotate)
+        if (mode is Mode.Rotate or Mode.Move or Mode.Scale)
         {
             if (rl != null && D.Layers.Contains(rl) && rl.Obj3D != null) Gizmo(dc, rl, true);
             return;
@@ -465,8 +683,25 @@ public sealed class Obj3DTool : Tool
     /// <summary>On-screen position (dip) of a point on the unit sphere in view space.</summary>
     Point Proj(Layer L, Vector3 q)
     {
-        float w = L.Bmp.Width, h = L.Bmp.Height, s = (float)SilR * Math.Max(w, h);
-        return V.DocToDip(L.Xf.MapPoint(new SKPoint(w / 2 + q.X * s, h / 2 - q.Y * s)));
+        float w = L.Bmp.Width, h = L.Bmp.Height, s = Math.Max(w, h);
+        var (fx, fy) = Obj3DRender.ProjectFrac(q); // same perspective as the rendering
+        return V.DocToDip(L.Xf.MapPoint(new SKPoint(w / 2 + fx * s, h / 2 + fy * s)));
+    }
+
+    /// <summary>Corner handles (resize): the corners of the layer's square, a little outside the roll ring if the square is small.</summary>
+    Point[] Corners(Layer L)
+    {
+        float w = L.Bmp.Width, h = L.Bmp.Height;
+        var c = CenterDip(L);
+        double minR = RollR(L) + 10;
+        var pts = new[] { new SKPoint(0, 0), new SKPoint(w, 0), new SKPoint(w, h), new SKPoint(0, h) }
+            .Select(q => V.DocToDip(L.Xf.MapPoint(q))).ToArray();
+        for (int i = 0; i < 4; i++)
+        {
+            var v = pts[i] - c;
+            if (v.Length < minR && v.Length > 1e-6) pts[i] = c + v * (minR / v.Length);
+        }
+        return pts;
     }
 
     M3 RotOf(Layer L) => L == rl && mode == Mode.Rotate ? rot : M3.Euler(L.Obj3D.Yaw, L.Obj3D.Pitch, L.Obj3D.Roll);
@@ -481,7 +716,7 @@ public sealed class Obj3DTool : Tool
         {
             float a = i * MathF.PI * 2 / RingN;
             var q = R.Apply(u * MathF.Cos(a) + v * MathF.Sin(a));
-            pts[i] = Proj(L, q); fr[i] = q.Z >= -0.02f;
+            pts[i] = Proj(L, q); fr[i] = q.Z >= Obj3DRender.FrontZ - 0.02f;
         }
         return (pts, fr);
     }
@@ -496,7 +731,11 @@ public sealed class Obj3DTool : Tool
         double r = RadiusDip(L);
         if (r < 10) return GizmoPart.None;
         double dc = Dist(dip, c);
-        // over the object, free rotation has priority: a ring is grabbed only when very close (4 dip)
+        // corner handles: resize
+        var cs = Corners(L);
+        for (int i = 0; i < 4; i++)
+            if (Dist(dip, cs[i]) < 9) { scaleCorner = i; return GizmoPart.Scale; }
+        // over the object, moving has priority: a ring is grabbed only when very close (4 dip)
         bool inside = Inside(L, V.DipToDoc(dip), 0);
         if (Rings(L))
         {
@@ -515,7 +754,8 @@ public sealed class Obj3DTool : Tool
             if (best != GizmoPart.None) return best;
         }
         if (Math.Abs(dc - RollR(L)) < 8) return GizmoPart.Roll;
-        if (dc < r || inside) return GizmoPart.Free;
+        if (inside) return Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? GizmoPart.Free : GizmoPart.Body;
+        if (dc < r) return GizmoPart.Free;
         return GizmoPart.None;
     }
 
@@ -536,7 +776,7 @@ public sealed class Obj3DTool : Tool
             float a = i * MathF.PI * 2 / RingN;
             var cpt = u * MathF.Cos(a) + v * MathF.Sin(a);
             var q = R.Apply(cpt);
-            if (q.Z < -0.02f) continue;
+            if (q.Z < Obj3DRender.FrontZ - 0.02f) continue;
             double d = Dist(Proj(L, q), dip);
             if (d < bd) { bd = d; bc = cpt; }
         }
@@ -594,8 +834,18 @@ public sealed class Obj3DTool : Tool
         var c = CenterDip(L);
         double r = RadiusDip(L);
         if (r < 10) return;
-        var g = active ? (rollMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? GizmoPart.Roll : gizDrag) : gizHover;
+        var g = active ? (mode == Mode.Rotate && (rollMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) ? GizmoPart.Roll : gizDrag) : gizHover;
         bool dragging = active && moved;
+        var corners = Corners(L);
+        if (dragging && mode is Mode.Move or Mode.Scale)
+        {
+            // moving/resizing: only the outline and the handles
+            dc.DrawEllipse(null, sphPen, c, r, r);
+            CornerHandles(dc, corners, mode == Mode.Scale ? scaleCorner : -1);
+            if (mode == Mode.Scale)
+                OverlayView.Pill(dc, V, $"{(int)MathF.Round(Math.Max(L.Bmp.Width, L.Bmp.Height) * L.Scale)} px", new Point(c.X, c.Y + RollR(L) + 22));
+            return;
+        }
 
         // sphere outline (free rotation area)
         dc.DrawEllipse(g == GizmoPart.Free ? new SolidColorBrush(Color.FromArgb(18, 120, 140, 170)) : null, sphPen, c, r, r);
@@ -626,7 +876,9 @@ public sealed class Obj3DTool : Tool
             }
         }
 
-        var pill = new Point(c.X, c.Y + rr + 22);
+        CornerHandles(dc, corners, g == GizmoPart.Scale ? scaleCorner : -1);
+
+        var pill = new Point(c.X, Math.Max(c.Y + rr, corners.Max(q => q.Y)) + 22);
         if (dragging)
         {
             var o = L.Obj3D;
@@ -637,10 +889,29 @@ public sealed class Obj3DTool : Tool
             {
                 GizmoPart.Free => Loc.T("otool.hint_free"),
                 GizmoPart.Roll => Loc.T("otool.hint_roll"),
+                GizmoPart.Body => Loc.T("otool.hint_move"),
+                GizmoPart.Scale => Loc.T("otool.hint_scale"),
                 _ => Loc.T("otool.hint_axis"),
             }, pill);
+        else if (!active && IsPending(L))
+            OverlayView.Pill(dc, V, Loc.T("otool.hint_enter"), pill);
         else if (!active && hintCount <= 3 && r > 30)
-            OverlayView.Pill(dc, V, Rings(L) ? Loc.T("otool.hint_rings") : Loc.T("otool.hint_drag"), pill);
+            OverlayView.Pill(dc, V, Loc.T("otool.hint_gizmo"), pill);
+    }
+
+    static readonly Pen handlePen = Frz(new Pen(new SolidColorBrush(Color.FromArgb(235, 70, 76, 88)), 1.3));
+    static readonly Brush handleFill = Frz(new SolidColorBrush(Colors.White));
+
+    /// <summary>Square resize handles on the corners (hi: the hovered/grabbed one, filled with the accent color).</summary>
+    static void CornerHandles(DrawingContext dc, Point[] pts, int hi)
+    {
+        for (int i = 0; i < pts.Length; i++)
+        {
+            double h = i == hi ? 6 : 5;
+            var rc = new Rect(pts[i].X - h, pts[i].Y - h, 2 * h, 2 * h);
+            dc.DrawRectangle(null, HaloThin, rc);
+            dc.DrawRectangle(i == hi ? OverlayView.Accent : handleFill, handlePen, rc);
+        }
     }
 
     static readonly Pen markHalo = Frz(new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), 5.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
@@ -805,12 +1076,16 @@ public sealed class Obj3DTool : Tool
         if (D == null) return false;
         var L = HitObjVisible(p.Doc);
         if (L == null) return false;
+        if (V.Tool == this) CommitPending(L);
+        if (!D.Layers.Contains(L)) return false;
         downDip = lastDip = p.Dip; moved = false;
         dismissed = null; wasSel = true;
         if (D.Active != L) DocOps.SetActive(D, L);
+        liveSum = liveMax = 0; liveN = 0; renderQueued = false;
         mode = Mode.Rotate; rl = L; before = D.Capture(); cur = L.Obj3D; live = null; rollMode = p.Shift;
         gizDrag = GizmoPart.Free; gizHover = GizmoPart.Free;
         (pendPainted, pendXf) = Adopt(L, ref cur);
+        baseXf = pendXf ?? L.Xf;
         rot = M3.Euler(cur.Yaw, cur.Pitch, cur.Roll);
         lastAng = Angle(p.Dip);
         var xf = pendXf ?? L.Xf;

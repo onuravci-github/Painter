@@ -135,6 +135,19 @@ public sealed class UndoStack
         foreach (var b in cand) b.Dispose();
     }
 
+    /// <summary>Recorded (undoable) steps after the step with the given id (oldest first).</summary>
+    public List<UndoStep> StepsAfter(long id) => undo.Where(s => s.Id > id).ToList();
+
+    /// <summary>Replaces all undoable steps after the given id with a single step (without applying anything to the document).</summary>
+    public void ReplaceAfter(long id, UndoStep s)
+    {
+        if (depth > 0) { Push(s); return; }
+        var removed = undo.Where(x => x.Id > id).ToList();
+        undo.RemoveAll(x => x.Id > id);
+        PushCore(s);
+        Release(removed);
+    }
+
     public IEnumerable<SKBitmap> AllBitmaps() => undo.Concat(redo).SelectMany(s => s.Bitmaps());
     public void Clear() { undo.Clear(); redo.Clear(); }
 }

@@ -13,6 +13,8 @@ public sealed class ProjectMeta
     public string Paper;
     public bool Transparent;
     public List<LayerMeta> Layers = new();
+    /// <summary>Collage layout (null: not a collage, or a file from an older version).</summary>
+    public CollageMeta Collage;
 }
 
 /// <summary>One layer in document.json; File is the layer's PNG inside the zip.</summary>
@@ -117,8 +119,9 @@ public static class FileIO
         public SKColor Paper; public bool Transparent;
         public List<(Layer meta, SKBitmap bmp)> Layers = new();
         public SKBitmap Preview;
+        public Collage Collage; public int[] CollageLayers;
         public bool OwnsBitmaps;
-        public void Dispose() { if (OwnsBitmaps) foreach (var l in Layers) l.bmp.Dispose(); Preview?.Dispose(); }
+        public void Dispose() { if (OwnsBitmaps) { foreach (var l in Layers) l.bmp.Dispose(); CollageFile.DisposeCopies(Collage); } Preview?.Dispose(); }
     }
 
     public static Snapshot Snap(Doc d, bool copy)
@@ -129,6 +132,7 @@ public static class FileIO
             var m = new Layer { Name = L.Name, Xf = L.Xf, Opacity = L.Opacity, Visible = L.Visible, IsBackground = L.IsBackground, BgColor = L.BgColor, Text = L.Text, Obj3D = L.Obj3D, Vec = L.Vec };
             s.Layers.Add((m, copy ? L.Bmp.Copy() : L.Bmp));
         }
+        (s.Collage, s.CollageLayers) = CollageFile.Snap(d, copy);
         s.Preview = Render.DocThumb(d, 512);
         return s;
     }
@@ -164,6 +168,7 @@ public static class FileIO
                 using var es = e.Open();
                 Pix.SavePng(s.Preview, es, 6);
             }
+            meta.Collage = CollageFile.Write(s.Collage, s.CollageLayers, zip);
             var je = zip.CreateEntry(DocEntry, CompressionLevel.Optimal);
             using (var js = je.Open()) JsonSerializer.Serialize(js, meta, JO);
         }
@@ -207,6 +212,7 @@ public static class FileIO
         }
         if (d.Layers.Count == 0) d.Layers.Add(new Layer { Name = Loc.F("doc.layer_n", 1), Bmp = Pix.New(d.W, d.H) });
         d.Active = d.Layers[Math.Clamp(meta.Active, 0, d.Layers.Count - 1)];
+        CollageFile.Read(meta.Collage, zip, d);
         return d;
     }
 
