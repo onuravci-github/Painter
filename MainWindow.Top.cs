@@ -346,6 +346,9 @@ public partial class MainWindow
             m.Items.Add(auto);
         }
         m.Items.Add(new Separator { Style = U.S("MenuSep") });
+        // Creaps: Hub, feedback, coffee
+        AddCreapsItems(m);
+        m.Items.Add(new Separator { Style = U.S("MenuSep") });
         m.Items.Add(new MenuItem { Header = new TextBlock { Text = Loc.T("top.ui_size"), Foreground = U.Sub, FontSize = 12 }, IsEnabled = false });
         var sizes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 2, 8, 6) };
         foreach (var sc in UiScales)

@@ -1,5 +1,5 @@
 @echo off
-rem Painter: Release build without test code, then Dist\Painter-0.0.3-Setup.exe (+ .sha256) with the Creaps Installer.
+rem Painter: Release build without test code, then Dist\Painter-0.0.4-Setup.exe (+ .sha256) with the Creaps Installer.
 rem No pdb or DirectML debug files, no AI models (the app downloads them on first use).  Log: package.log
 setlocal
 cd /d "%~dp0"
@@ -11,7 +11,7 @@ if "%PACK%"=="" set "PACK=%~dp0..\CreapsInstaller\Dist\creaps-pack.exe"
 if not exist "%PACK%" (echo creaps-pack.exe not found. Run CreapsInstaller\Package.cmd first, or set CREAPS_PACK. & goto failed)
 "%PACK%" Installer\manifest.json --out Dist >> package.log 2>&1 || goto failed
 echo.
-echo DONE: Dist\Painter-0.0.3-Setup.exe
+echo DONE: Dist\Painter-0.0.4-Setup.exe
 goto end
 :failed
 echo.
