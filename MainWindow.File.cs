@@ -698,6 +698,8 @@ public partial class MainWindow
 
         keys = (s, e) =>
         {
+            // another question has taken this dialog's place: its keys are over
+            if (!ModalOpen || (ModalHost.Children.Count > 0 ? ModalHost.Children[0] as Border : null)?.Child != sp) { KeyDown -= keys; return; }
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
 #if MAC
             else if (e.Key == Key.Enter) { e.Handled = true; CreateCustom(); }

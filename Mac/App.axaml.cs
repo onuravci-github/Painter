@@ -32,7 +32,9 @@ public partial class App : Avalonia.Application
         {
             Dispatcher.UIThread.UnhandledException += (_, e) => { LogError(e.Exception); e.Handled = true; main?.Toast(Loc.F("app.error", e.Exception.Message), seconds: 5); };
             TaskScheduler.UnobservedTaskException += (_, e) => { LogError(e.Exception); e.SetObserved(); };
+            // ⌘Q, Quit in the Dock, "quit app" and log-out all close the main window, and that asks about unsaved work (MainWindow.OnClosing)
             life.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            life.Exit += (_, _) => MacNative.EndWithin(5000);
             ModelStore.CleanPartials();
             life.MainWindow = CreateMain();
             MacMenu.Window(main);

@@ -89,6 +89,11 @@ public partial class MainWindow
 
 #if LOCAL_TESTS
     internal bool TestModal => ModalOpen;
+    /// <summary>The title of the open question.</summary>
+    internal string TestQuestion => !ModalOpen ? null : Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(ModalHost).OfType<Avalonia.Controls.TextBlock>().FirstOrDefault()?.Text;
+    /// <summary>Presses a button of the open question by its text.</summary>
+    internal bool TestAnswer(string text) { var b = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(ModalHost).OfType<Button>().FirstOrDefault(x => Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(x).OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text)); b?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); return b != null; }
+    internal static string TestRecovery => FoundRecovery;
     internal void TestCloseModal() { if (cancelAsk != null) cancelAsk(); else CloseModal(); }
     internal bool TestClosing => closingConfirmed;
     internal Task<int> TestRisky() => AskRisky(Loc.T("file.replace_title"), Loc.F("file.replace_msg", "İstanbul.png", "~/Pictures"), Loc.T("file.replace"), Loc.T("file.save_copy"), Loc.T("common.cancel"));

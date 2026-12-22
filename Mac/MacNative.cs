@@ -71,6 +71,18 @@ public static unsafe class MacNative
         return ev == IntPtr.Zero ? 0 : SendDouble(ev, Sel("timestamp"));
     }
 
+    [DllImport("libc")] static extern void _exit(int code);
+    static int ending;
+    /// <summary>
+    /// A safety net from the moment everything is saved and closed: the program ends within this time, whatever still runs. The usual way out first
+    /// tidies up every loaded framework, and that can wait forever for a call that is stuck in one of them.
+    /// </summary>
+    public static void EndWithin(int ms)
+    {
+        if (!Mac || Interlocked.Exchange(ref ending, 1) != 0) return;
+        new Thread(() => { Thread.Sleep(ms); _exit(0); }) { IsBackground = true, Name = "end" }.Start();
+    }
+
     /// <summary>Whether the scroll event being handled comes from a trackpad or Magic Mouse; null if macOS doesn't say.</summary>
     public static bool? SmoothScroll()
     {

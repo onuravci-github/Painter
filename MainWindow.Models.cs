@@ -56,7 +56,7 @@ public partial class MainWindow
         finally { modelsBusy = false; }
     }
 
-    void CloseModal() { ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); }
+    void CloseModal() { if (cancelAsk != null) return; /* a question has taken its place */ ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); }
 
     (ProgressBar bar, TextBlock text) ShowDownloadCard(string toolName, CancellationTokenSource cts)
     {

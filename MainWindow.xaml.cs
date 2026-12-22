@@ -523,15 +523,23 @@ public partial class MainWindow : Window
 
     async void OnClosing(object sender, CancelEventArgs e)
     {
-        if (Doc != null) CommitText(); // text still being typed counts as unsaved work
+        // text still being typed counts as unsaved work. An error here must not let the window close without the question
+        bool unsaved;
+        try { if (Doc != null) CommitText(); unsaved = Doc?.Dirty == true; } catch { unsaved = true; }
         if (quitForUpdate) { SaveWindow(); return; } // keep the recovery file: the next start offers it back
         if (closingConfirmed || TestMode) { SaveWindow(); ClearRecovery(); return; }
-        if (Doc.Dirty)
+        if (unsaved)
         {
             e.Cancel = true;
+#if MAC
+            try { Autosave(); } catch { autosaving = false; } // log-out and shutdown wait only so long for the answer: the recovery file has the work whatever happens
+#endif
             int r = await Ask(Loc.T("main.save_changes_title"), Loc.T("main.save_changes_msg"), Loc.T("main.save"), Loc.T("main.dont_save"), Loc.T("common.cancel"));
             if (r == 2) return;
             if (r == 0 && !await Save()) return;
+#if MAC
+            while (autosaving) await Task.Delay(30); // otherwise a picture given up on purpose would be offered at the next start
+#endif
             closingConfirmed = true;
             Close();
             if (IsVisible) closingConfirmed = false; // something kept the window open: ask again next time

@@ -34,10 +34,19 @@ static class MacMenu
     {
         var key = (e.Key, e.KeyModifiers);
         if (!keys.Contains(key)) return true;
-        // a text field acts only on its own keys; the others are still the menu's
-        if (Focused(w) != null && !(e.KeyModifiers == Cmd && e.Key is AKey.X or AKey.C or AKey.V or AKey.A or AKey.Z)) return !Done(key, false);
+        if (Focused(w) is { } t)
+        {
+            // in a text field its own keys do what the Edit menu does; the others are still the menu's
+            if (TextAct(key) is not { } act) return !Done(key, false);
+            if (Mine(key, false)) act(t);
+            return false;
+        }
         return Mine(key, false);
     }
+
+    static Action<ATextBox> TextAct((AKey, KeyModifiers) key) =>
+        key == (AKey.Z, Cmd) ? t => t.Undo() : key == (AKey.Z, Cmd | KeyModifiers.Shift) ? t => t.Redo() : key == (AKey.X, Cmd) ? t => t.Cut() :
+        key == (AKey.C, Cmd) ? t => t.Copy() : key == (AKey.V, Cmd) ? t => t.Paste() : key == (AKey.A, Cmd) ? t => t.SelectAll() : null;
 
     static NativeMenuItem Item(string text, KeyGesture g, Action a)
     {
@@ -83,19 +92,19 @@ static class MacMenu
     /// <summary>Edit commands: in a text field they mean its text, otherwise the picture.</summary>
     static NativeMenuItem Edit(Avalonia.Controls.Window w, bool more)
     {
-        NativeMenuItem E(string key, KeyGesture g, Action<ATextBox> text, Action<MainWindow> picture) => Item(Loc.T(key), g, () =>
+        NativeMenuItem E(string key, KeyGesture g, Action<MainWindow> picture) => Item(Loc.T(key), g, () =>
         {
-            if (Focused(w) is { } t) text?.Invoke(t);
+            if (Focused(w) is { } t) { if (g != null) TextAct((g.Key, g.KeyModifiers))?.Invoke(t); }
             else if (w is MainWindow m && picture != null) m.Menu(() => { if (!m.FilePageOpen) picture(m); });
         });
         var l = new List<NativeMenuItemBase>
         {
-            E("top.undo", G(AKey.Z), t => t.Undo(), m => m.MenuUndo(false)), E("top.redo", G(AKey.Z, KeyModifiers.Shift), t => t.Redo(), m => m.MenuUndo(true)), Sep(),
-            E("mac.menu.cut", G(AKey.X), t => t.Cut(), m => m.MenuCut()), E("mac.menu.copy", G(AKey.C), t => t.Copy(), m => m.MenuCopy()), E("mac.menu.paste", G(AKey.V), t => t.Paste(), m => m.MenuPaste()),
+            E("top.undo", G(AKey.Z), m => m.MenuUndo(false)), E("top.redo", G(AKey.Z, KeyModifiers.Shift), m => m.MenuUndo(true)), Sep(),
+            E("mac.menu.cut", G(AKey.X), m => m.MenuCut()), E("mac.menu.copy", G(AKey.C), m => m.MenuCopy()), E("mac.menu.paste", G(AKey.V), m => m.MenuPaste()),
         };
-        if (more) l.Add(E("file.paste_as_new", null, null, m => m.MenuPasteNew()));
-        l.Add(Sep()); l.Add(E("mac.menu.select_all", G(AKey.A), t => t.SelectAll(), m => m.MenuSelect(0)));
-        if (more) { l.Add(E("mac.menu.deselect", G(AKey.D), null, m => m.MenuSelect(1))); l.Add(E("mac.menu.invert", G(AKey.I, KeyModifiers.Shift), null, m => m.MenuSelect(2))); }
+        if (more) l.Add(E("file.paste_as_new", null, m => m.MenuPasteNew()));
+        l.Add(Sep()); l.Add(E("mac.menu.select_all", G(AKey.A), m => m.MenuSelect(0)));
+        if (more) { l.Add(E("mac.menu.deselect", G(AKey.D), m => m.MenuSelect(1))); l.Add(E("mac.menu.invert", G(AKey.I, KeyModifiers.Shift), m => m.MenuSelect(2))); }
         return Sub(Loc.T("mac.menu.edit"), l.ToArray());
     }
 

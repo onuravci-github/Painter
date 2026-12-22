@@ -32,7 +32,7 @@ static partial class MacTests
     {
         code = 0; string V(string k) => args.FirstOrDefault(a => a.StartsWith(k))?[k.Length..].Trim('"');
         (string dir, Action<string> run) = V("--enginetest=") is string e ? (e, (Action<string>)Engine) : V("--samples=") is string s ? (s, SampleDocs.Write) : V("--compare=") is string c ? (c, d => SampleDocs.Check(d, Check))
-            : V("--uitest=") is string u ? (u, Ui) : V("--aitest=") is string a ? (a, Ai) : V("--getmodels=") is string g ? (g, GetModels) : V("--menutest=") is string m ? (m, MenuTest) : (null, null);
+            : V("--uitest=") is string u ? (u, Ui) : V("--aitest=") is string a ? (a, Ai) : V("--getmodels=") is string g ? (g, GetModels) : V("--menutest=") is string m ? (m, MenuTest) : V("--menupart=") is string mp ? (mp, MenuPart) : (null, null);
         if (run == null) return false;
         if (!AppPaths.IsTestData) { Console.WriteLine("CREAPS_DATA_DIR is not set"); code = 2; return true; }
         try { run(dir); } catch (Exception x) { Check("no exception", false, x); }
