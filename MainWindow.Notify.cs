@@ -34,7 +34,7 @@ public partial class MainWindow
     {
         thumb ??= DocThumb();
         string name = System.IO.Path.GetFileName(path);
-        string folder = System.IO.Path.GetDirectoryName(path) ?? "";
+        string folder = U.ShowPath(System.IO.Path.GetDirectoryName(path)) ?? "";
         if (InFront)
         {
             LastSavedMessage = Loc.F("file.saved_in", name, folder);

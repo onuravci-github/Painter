@@ -84,7 +84,7 @@ public partial class MainWindow
     (Slider s, TextBox box) SliderRow(string label, double min, double max, double v, Func<double, string> fmt, Func<string, double?> parse, Action<double> changed)
     {
         // single row: name | slider | value that can be typed in
-        var g = new Grid { Margin = new Thickness(0, 12, 8, 0) };
+        var g = new Grid { Margin = new Thickness(0, SliderGap, 8, 0) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
@@ -112,9 +112,14 @@ public partial class MainWindow
         return sp;
     }
 
+#if MAC
+    const double SwitchGap = 3, SliderGap = 7; // the rows are higher here (28 to click), so they stand closer
+#else
+    const double SwitchGap = 12, SliderGap = 12;
+#endif
     CheckBox Switch(string text, bool on, Action<bool> changed)
     {
-        var c = new CheckBox { Style = U.S("Switch"), Content = new TextBlock { Text = text, FontSize = 12.5, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Margin = new Thickness(0, 12, 0, 0) };
+        var c = new CheckBox { Style = U.S("Switch"), Content = new TextBlock { Text = text, FontSize = 12.5, TextWrapping = TextWrapping.Wrap }, IsChecked = on, Margin = new Thickness(0, SwitchGap, 0, 0) };
         c.Checked += (s, e) => changed(true); c.Unchecked += (s, e) => changed(false);
         P(c);
         return c;
@@ -512,14 +517,14 @@ public partial class MainWindow
             var c = SKColor.Parse(h);
             bool on = col.Bg == c;
             fixedBg |= on;
-            var b = new Border { Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, Background = U.B(h), BorderBrush = on ? U.Accent : U.Line, BorderThickness = new Thickness(on ? 3 : 1) };
+            var b = new Border { Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = U.Click, Background = U.B(h), BorderBrush = on ? U.Accent : U.Line, BorderThickness = new Thickness(on ? 3 : 1) };
             b.MouseLeftButtonUp += (s, e) => { CollageOps.Change(Doc, Loc.T("panel.undo_collage_bg"), () => Doc.Collage.Bg = c); BuildOptions(); };
             bw.Children.Add(b);
         }
         // pick your own color: the app's color picker; the swatch shows the custom color while it is in use
         var own = new Border
         {
-            Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.collage_bg_custom"),
+            Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = U.Click, ToolTip = Loc.T("panel.collage_bg_custom"),
             Background = fixedBg ? U.BtnBg : new SolidColorBrush(WColor.FromRgb(col.Bg.Red, col.Bg.Green, col.Bg.Blue)),
             BorderBrush = fixedBg ? U.Line : U.Accent, BorderThickness = new Thickness(fixedBg ? 1 : 3)
         };
@@ -636,6 +641,15 @@ public partial class MainWindow
     Border curColor2;
     bool colorTarget2;
 
+#if MAC
+    // everything to click is at least 28 x 28
+    const double DotSize = 28, DotGap = 2, PairW = 74;
+    static readonly Thickness SwapPlace = new(45, -6, 0, 0);
+#else
+    const double DotSize = 24, DotGap = 3.5, PairW = 66;
+    static readonly Thickness SwapPlace = new(34, -4, 0, 0);
+#endif
+
     void BuildColorArea()
     {
         ColorArea.Children.Clear();
@@ -645,19 +659,19 @@ public partial class MainWindow
         // current color: large ringed circle + hex code + eyedropper + custom color
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
         // two colors: primary in front (left button), secondary behind (right button)
-        var ring = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Brushes.White, Padding = new Thickness(3), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.color1_tip"),
+        var ring = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Brushes.White, Padding = new Thickness(3), Cursor = U.Click, ToolTip = Loc.T("panel.color1_tip"),
             Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = 0.2 } };
         curColor = new Border { CornerRadius = new CornerRadius(19) };
         ring.Child = curColor;
         ring.MouseLeftButtonUp += (s, e) => { colorTarget2 = false; OpenColorPopup(ring); e.Handled = true; };
-        var ring2 = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Brushes.White, Padding = new Thickness(3), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.color2_tip"),
+        var ring2 = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Brushes.White, Padding = new Thickness(3), Cursor = U.Click, ToolTip = Loc.T("panel.color2_tip"),
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Opacity = 0.2 }, Margin = new Thickness(30, 22, 0, 0) };
         curColor2 = new Border { CornerRadius = new CornerRadius(14) };
         ring2.Child = curColor2;
         ring2.MouseLeftButtonUp += (s, e) => { colorTarget2 = true; OpenColorPopup(ring2); e.Handled = true; };
-        var swap = new Button { Style = U.S("IconBtn"), Content = Icons.Get("swap", 13), Padding = new Thickness(3), ToolTip = Loc.T("panel.swap_tip"), Margin = new Thickness(34, -4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var swap = new Button { Style = U.S("IconBtn"), Content = Icons.Get("swap", 13), Padding = new Thickness(3), ToolTip = Loc.T("panel.swap_tip"), Margin = SwapPlace, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         swap.Click += (s, e) => SwapColors();
-        var pair = new Grid { Width = 66, Height = 58 };
+        var pair = new Grid { Width = PairW, Height = 58 };
         pair.Children.Add(ring2); pair.Children.Add(new Border { Child = ring, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top });
         pair.Children.Add(swap);
         var plus = RoundBtn("plus", Loc.T("panel.custom_color"), () => { colorTarget2 = false; OpenColorPopup(ring); });
@@ -673,9 +687,9 @@ public partial class MainWindow
         {
             var b = new Border
             {
-                Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Margin = new Thickness(3.5),
+                Width = DotSize, Height = DotSize, CornerRadius = new CornerRadius(DotSize / 2), Margin = new Thickness(DotGap),
                 Background = new SolidColorBrush(WColor.FromRgb(c.Red, c.Green, c.Blue)),
-                Cursor = Cursors.Hand, ToolTip = $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}"
+                Cursor = U.Click, ToolTip = $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}"
             };
             b.MouseLeftButtonUp += (s, e) => SetColor(c);
             b.MouseRightButtonUp += (s, e) => { SetColor2(c); e.Handled = true; };
@@ -714,11 +728,14 @@ public partial class MainWindow
         {
             bool on = sc.Red == c.Red && sc.Green == c.Green && sc.Blue == c.Blue;
             bool light = sc.Red + sc.Green + sc.Blue > 690;
+#if MAC
+            light |= Painter.Theme.Current.Dark && sc.Red + sc.Green + sc.Blue < 130; // nearly black on a dark panel needs an edge as well
+#endif
             b.BorderThickness = new Thickness(on ? 2.5 : light ? 1 : 0);
             b.BorderBrush = on ? U.Accent : light ? U.Line : null;
-            b.Width = b.Height = on ? 26 : 24;
-            b.Margin = new Thickness(on ? 2.5 : 3.5);
-            b.CornerRadius = new CornerRadius(on ? 13 : 12);
+            b.Width = b.Height = on ? DotSize + 2 : DotSize;
+            b.Margin = new Thickness(on ? DotGap - 1 : DotGap);
+            b.CornerRadius = new CornerRadius((on ? DotSize + 2 : DotSize) / 2);
         }
     }
 }

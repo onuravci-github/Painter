@@ -18,7 +18,7 @@ public partial class App : Avalonia.Application
     public override void Initialize()
     {
         // the Windows code asks for styles by key; here a key is a style class of App.axaml
-        foreach (var k in new[] { "CatBtn", "TopBtn", "ToolTile", "RTool", "IconBtn", "SqBtn", "FlatBtn", "PrimaryBtn", "Chip", "Tile", "Switch", "MenuSep" }) Resources[k] = new System.Windows.Style(k);
+        foreach (var k in new[] { "CatBtn", "TopBtn", "ToolTile", "RTool", "IconBtn", "SqBtn", "FlatBtn", "PrimaryBtn", "Chip", "Tile", "Switch", "MenuSep", "BackBtn", "Dialog", "Danger" }) Resources[k] = new System.Windows.Style(k);
         Theme.Changed += () => RequestedThemeVariant = Theme.Current.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
         Theme.Apply(Theme.Find(Settings.Load().Theme));
         AvaloniaXamlLoader.Load(this);
@@ -41,6 +41,7 @@ public partial class App : Avalonia.Application
                 act.Activated += (_, e) => { if (e is FileActivatedEventArgs f) OpenFiles(f.Files.Select(x => x.TryGetLocalPath())); else if (e.Kind == ActivationKind.Reopen) main.BringToFront(); };
             if (life.Args?.Where(a => !a.StartsWith("--")).ToList() is { Count: > 0 } files) Dispatcher.UIThread.Post(() => OpenFiles(files), DispatcherPriority.Background);
         }
+        Dispatcher.UIThread.Post(() => MacMenu.Translate(this)); // Avalonia has added its own items by now
         base.OnFrameworkInitializationCompleted();
     }
 

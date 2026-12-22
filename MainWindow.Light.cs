@@ -12,7 +12,7 @@ public partial class MainWindow
     FrameworkElement LightPad()
     {
         const double S = 112, R = S / 2 - 8;
-        var root = new Grid { Width = S, Height = S, HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand, Background = Brushes.Transparent,
+        var root = new Grid { Width = S, Height = S, HorizontalAlignment = HorizontalAlignment.Left, Cursor = U.Click, Background = Brushes.Transparent,
             ToolTip = Loc.T("light.tip") };
         var ring = new Ellipse { Width = 2 * R + 8, Height = 2 * R + 8, Stroke = U.Line, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 3 } };
         var ball = new Ellipse { Width = 2 * R * 0.72, Height = 2 * R * 0.72 };

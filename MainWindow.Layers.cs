@@ -429,7 +429,7 @@ public partial class MainWindow
         var row = new Border
         {
             CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 0, RowGap), Height = RowH,
-            BorderThickness = new Thickness(1.2), BorderBrush = Brushes.Transparent, Tag = L, Cursor = Cursors.Hand, ClipToBounds = true,
+            BorderThickness = new Thickness(1.2), BorderBrush = Brushes.Transparent, Tag = L, Cursor = U.Click, ClipToBounds = true,
             RenderTransformOrigin = U.Rel(0.5, 0.5),
             ToolTip = Loc.T("layers.row_tip")
         };
@@ -901,7 +901,7 @@ public partial class MainWindow
         Grid.SetColumn(names, 1); content.Children.Add(names);
         Grid.SetColumn(paperEye, 2); content.Children.Add(paperEye);
 
-        paperRow = new Border { CornerRadius = new CornerRadius(9), Height = RowH, Background = Brushes.Transparent, Child = content, ToolTip = PaperTip, Cursor = Cursors.Hand };
+        paperRow = new Border { CornerRadius = new CornerRadius(9), Height = RowH, Background = Brushes.Transparent, Child = content, ToolTip = PaperTip, Cursor = U.Click };
         ToolTipService.SetInitialShowDelay(paperRow, 700);
         paperRow.MouseEnter += (s, e) => paperRow.SetResourceReference(Border.BackgroundProperty, "C.Hover");
         paperRow.MouseLeave += (s, e) => paperRow.Background = Brushes.Transparent;
@@ -959,12 +959,19 @@ public partial class MainWindow
         if (cover != null)
         {
             // an opaque layer (e.g. an opened photo) covers the canvas: the paper setting is invisible, so say so
+#if MAC
+            paperSwatch.Opacity = 0.5; // only the swatch: the text beside it has to be read
+#else
             paperRow.Opacity = 0.6;
+#endif
             paperSub.Text = Loc.F("layers.paper_covered", cover.Name);
             var t = Loc.F("layers.paper_covered_tip", cover.Name);
             paperRow.ToolTip = t; paperEye.ToolTip = t;
             return;
         }
+#if MAC
+        paperSwatch.Opacity = 1;
+#endif
         paperRow.Opacity = 1;
         paperSub.Text = tr ? Loc.T("layers.paper_transparent") : c.Red == 255 && c.Green == 255 && c.Blue == 255 ? Loc.T("layers.paper_white") : $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}";
         paperRow.ToolTip = PaperTip;
@@ -1069,7 +1076,11 @@ public partial class MainWindow
     }
 
     /// <summary>Changes the theme without writing it to settings (live theme-switch test).</summary>
-    internal void TestLayerTheme(string id) { Painter.Theme.Apply(Painter.Theme.Find(id)); UpdateLayersBg(); RefreshLayers(); }
+    internal void TestLayerTheme(string id) { Painter.Theme.Apply(Painter.Theme.Find(id));
+#if MAC
+        ThemeLines();
+#endif
+        UpdateLayersBg(); RefreshLayers(); }
 
     internal void TestPaper(string v)
     {

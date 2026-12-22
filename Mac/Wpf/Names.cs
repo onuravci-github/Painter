@@ -68,7 +68,6 @@ global using SolidColorBrush = Avalonia.Media.SolidColorBrush;
 global using StackPanel = Avalonia.Controls.StackPanel;
 global using Stretch = Avalonia.Media.Stretch;
 global using TextAlignment = Avalonia.Media.TextAlignment;
-global using TextBlock = Avalonia.Controls.TextBlock;
 global using TextTrimming = Avalonia.Media.TextTrimming;
 global using TextWrapping = Avalonia.Media.TextWrapping;
 global using Thickness = Avalonia.Thickness;

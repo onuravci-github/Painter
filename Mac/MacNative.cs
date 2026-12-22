@@ -62,6 +62,15 @@ public static unsafe class MacNative
         }
     }
 
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")] static extern double SendDouble(IntPtr obj, IntPtr sel);
+    /// <summary>The time stamp of the event macOS is handing out right now; 0 if there is none.</summary>
+    public static double EventTime()
+    {
+        if (!Mac) return 0;
+        var ev = Send(Send(objc_getClass("NSApplication"), Sel("sharedApplication")), Sel("currentEvent"));
+        return ev == IntPtr.Zero ? 0 : SendDouble(ev, Sel("timestamp"));
+    }
+
     /// <summary>Whether the scroll event being handled comes from a trackpad or Magic Mouse; null if macOS doesn't say.</summary>
     public static bool? SmoothScroll()
     {
@@ -87,6 +96,10 @@ public static unsafe class MacNative
     {
         try { if (Mac) Run("/usr/bin/open", what); else Process.Start(new ProcessStartInfo(what) { UseShellExecute = true })?.Dispose(); return true; } catch { return false; }
     }
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")] static extern IntPtr SendPtr(IntPtr obj, IntPtr sel, IntPtr arg);
+    /// <summary>The system's own "About" window; it takes icon and version from Info.plist.</summary>
+    public static void ShowAbout() { if (Mac) SendPtr(Send(objc_getClass("NSApplication"), Sel("sharedApplication")), Sel("orderFrontStandardAboutPanel:"), IntPtr.Zero); }
 
     /// <summary>Shows the file selected in Finder.</summary>
     public static void Reveal(string path) { try { if (Mac) Run("/usr/bin/open", "-R", path); else Run("explorer.exe", "/select," + path); } catch { } }

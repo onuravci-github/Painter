@@ -31,6 +31,11 @@ jobs:
       - name: Mouse, keyboard and pictures of every screen (English)
         if: always()
         run: CREAPS_DATA_DIR=$RUNNER_TEMP/d4 PAINTER_LANG=en ./test-app/Painter --uitest=$RUNNER_TEMP/shots/en
+      - name: The real menu bar and real key presses
+        if: always()
+        run: |
+          for l in tr en; do CREAPS_DATA_DIR=$RUNNER_TEMP/m-$l PAINTER_LANG=$l ./test-app/Painter --menutest=$RUNNER_TEMP/shots/menu-$l || bad=1; done
+          exit ${bad:-0}
       - name: AI tools on CoreML
         if: ${{ inputs.ai }}
         run: |

@@ -143,7 +143,7 @@ public partial class MainWindow
         var pill = new Border
         {
             Background = idle, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(11, 4, 13, 5), Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(11, 4, 13, 5), Cursor = U.Click, HorizontalAlignment = HorizontalAlignment.Left,
             Child = row, ToolTip = Loc.T("creaps.coffee_tip"),
         };
         pill.MouseEnter += (s, e) => pill.Background = hover;

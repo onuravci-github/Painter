@@ -42,6 +42,25 @@ namespace System.Windows.Controls
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs e) { base.OnPropertyChanged(e); if (e.Property == TextProperty) TextChanged?.Invoke(this, EventArgs.Empty); }
     }
 
+    /// <summary>
+    /// The shared files give text sizes made for Windows (10.5 to 12.5). On a Mac 13 is the normal size and 12 the smallest one
+    /// (_Brand\MAC-UI.md); sizes from 13 up stay as they are.
+    /// </summary>
+    public class TextBlock : Avalonia.Controls.TextBlock
+    {
+        protected override Type StyleKeyOverride => typeof(Avalonia.Controls.TextBlock);
+        public new double FontSize { get => base.FontSize; set => base.FontSize = Mac(value); }
+        public static double Mac(double size) => size <= 12 ? 12 : size < 13 ? 13 : size;
+    }
+
+    /// <summary>Line height for a font size: room for the dots of Ö, Ü and İ (texts that set their own keep it).</summary>
+    public sealed class LineRoom : Avalonia.Data.Converters.IValueConverter
+    {
+        public static readonly LineRoom I = new();
+        public object Convert(object v, Type t, object p, Globalization.CultureInfo c) => v is double size ? Math.Round(size * 1.38) : double.NaN;
+        public object ConvertBack(object v, Type t, object p, Globalization.CultureInfo c) => throw new NotSupportedException();
+    }
+
     public class ContextMenu : Avalonia.Controls.ContextMenu
     {
         protected override Type StyleKeyOverride => typeof(Avalonia.Controls.ContextMenu);
@@ -53,7 +72,13 @@ namespace System.Windows.Controls
         protected override Type StyleKeyOverride => typeof(Avalonia.Controls.MenuItem);
         public static readonly StyledProperty<string> InputGestureTextProperty = AvaloniaProperty.Register<MenuItem, string>(nameof(InputGestureText));
         /// <summary>The shortcut shown on the right ("Ctrl+J" becomes ⌘J).</summary>
-        public string InputGestureText { get => GetValue(InputGestureTextProperty); set => SetValue(InputGestureTextProperty, Painter.Loc.Keys(value)); }
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            // a disabled entry that is only a text is a heading: it stays readable
+            if (e.Property == HeaderProperty || e.Property == IsEnabledProperty) { bool head = Header is Avalonia.Controls.TextBlock && !IsEnabled; if (head != Classes.Contains("Head")) { if (head) Classes.Add("Head"); else Classes.Remove("Head"); } }
+        }
+        public string InputGestureText { get => GetValue(InputGestureTextProperty); set => SetValue(InputGestureTextProperty, value == "Delete" ? "⌫" : Painter.Loc.Keys(value)); }
     }
 
     public sealed class Image : Avalonia.Controls.Image;

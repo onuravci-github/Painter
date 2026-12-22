@@ -158,6 +158,13 @@ public static class U
     }
 
 #if MAC
+    /// <summary>Mouse pointer over things to click: a Mac keeps the arrow.</summary>
+    public static Cursor Click => Cursors.Arrow;
+    /// <summary>A path the way people see it: ~/Pictures instead of /Users/name/Pictures.</summary>
+    public static string ShowPath(string p) { var h = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); return p != null && h.Length > 1 && (p == h || p.StartsWith(h + Path.DirectorySeparatorChar)) ? "~" + p[h.Length..] : p; }
+    /// <summary>The interface's own font for texts drawn on the canvas (names in the 3D view).</summary>
+    public static readonly SkiaSharp.SKTypeface Face = LoadFace();
+    static SkiaSharp.SKTypeface LoadFace() { using var s = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Avalonia.Fonts.Inter/Assets/Inter-SemiBold.ttf")); return SkiaSharp.SKTypeface.FromStream(s); }
     /// <summary>A point in parts of the element (0.5, 0.5 = its center), for RenderTransformOrigin.</summary>
     public static Avalonia.RelativePoint Rel(double x, double y) => new(x, y, Avalonia.RelativeUnit.Relative);
     public static Point At(Visual from, Point p, Visual to) => Avalonia.VisualExtensions.TranslatePoint(from, p, to) ?? default;
@@ -165,6 +172,12 @@ public static class U
     public static BitmapSource AppPicture() => new(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Painter/Assets/painter-icon.png")));
     public static DependencyObject ParentOf(DependencyObject d) => VisualTreeHelper.GetParent(d);
 #else
+    /// <summary>Mouse pointer over things to click.</summary>
+    public static System.Windows.Input.Cursor Click => System.Windows.Input.Cursors.Hand;
+    /// <summary>A path the way people see it.</summary>
+    public static string ShowPath(string p) => p;
+    /// <summary>The interface's own font for texts drawn on the canvas (names in the 3D view).</summary>
+    public static readonly SkiaSharp.SKTypeface Face = SkiaSharp.SKTypeface.FromFamilyName("Segoe UI", SkiaSharp.SKFontStyle.Bold);
     /// <summary>A point in parts of the element (0.5, 0.5 = its center), for RenderTransformOrigin.</summary>
     public static Point Rel(double x, double y) => new(x, y);
     /// <summary>Where a point of one element lies in another.</summary>

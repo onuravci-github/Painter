@@ -75,13 +75,18 @@ public sealed class Theme
     {
         Current = t;
         var res = Application.Current.Resources;
-        foreach (var (k, hex) in t.C)
+#if MAC
+        var colors = MacColors.Readable(t); // the same colors; a few move a little until text on them can be read
+#else
+        var colors = t.C;
+#endif
+        foreach (var (k, hex) in colors)
         {
             var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
             b.Freeze();
             res["C." + k] = b;
         }
-        res["C.AccentGrad"] = U.Grad((Color)ColorConverter.ConvertFromString(t.C["Accent"]), (Color)ColorConverter.ConvertFromString(t.C.GetValueOrDefault("Accent2", t.C["Accent"])), 35);
+        res["C.AccentGrad"] = U.Grad((Color)ColorConverter.ConvertFromString(colors["Accent"]), (Color)ColorConverter.ConvertFromString(colors.GetValueOrDefault("Accent2", colors["Accent"])), 35);
         Changed?.Invoke();
     }
 

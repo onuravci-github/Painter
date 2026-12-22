@@ -166,7 +166,7 @@ public partial class MainWindow : Window
     {
         var minus = U.IconBtn("minus", Loc.T("main.zoom_out_tip"), () => View.ZoomStep(-1), 15);
         var plus = U.IconBtn("plus", Loc.T("main.zoom_in_tip"), () => View.ZoomStep(1), 15);
-        zoomText = new TextBlock { Width = 50, Foreground = U.Ink, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5, Cursor = Cursors.Hand, ToolTip = Loc.F("main.percent", 100) + " (Ctrl+1)" };
+        zoomText = new TextBlock { Width = 50, Foreground = U.Ink, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5, Cursor = U.Click, ToolTip = Loc.F("main.percent", 100) + " (Ctrl+1)" };
         zoomText.MouseLeftButtonUp += (s, e) => View.ZoomAt(new SKPoint(View.PixelWidth / 2f, View.PixelHeight / 2f), 1);
         var fit = new Button { Style = U.S("IconBtn"), Content = Icons.Get("fit", 15), ToolTip = Loc.T("main.fit_tip") };
         fit.Click += (s, e) => View.Fit();
@@ -306,8 +306,21 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock { Text = title, Foreground = U.Ink, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
         if (!string.IsNullOrEmpty(message)) sp.Children.Add(new TextBlock { Text = message, Foreground = U.Sub, TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 22, 0, 0) };
+        bool risky = askRisky; askRisky = false;
         KeyEventHandler esc = null;
-        void Done(int i) { cancelAsk = null; ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); KeyDown -= esc; tcs.TrySetResult(i); }
+        void Done(int i) { cancelAsk = null; ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear();
+#if MAC
+            PreviewKeyDown -= esc;
+#else
+            KeyDown -= esc;
+#endif
+            tcs.TrySetResult(i); }
+#if MAC
+        // Esc cancels; Return presses the action, but never one that can't be undone
+        esc = (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Done(buttons.Length - 1); } else if (e.Key == Key.Enter) { e.Handled = true; if (!risky) Done(0); } };
+        row = DialogRow(buttons, Done, risky);
+        View.Focus(); // typing must not reach a field behind the question
+#else
         esc = (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Done(buttons.Length - 1); } };
         for (int i = 0; i < buttons.Length; i++)
         {
@@ -316,28 +329,47 @@ public partial class MainWindow : Window
             b.Margin = new Thickness(8, 0, 0, 0); b.MinWidth = 90;
             row.Children.Add(b);
         }
+#endif
         sp.Children.Add(row);
         var card = new Border
         {
-            Background = U.Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(24, 22, 22, 18), Width = 460, Child = sp,
+#if MAC
+            MinWidth = 460, MaxWidth = 560,
+#else
+            Width = 460,
+#endif
+            Background = U.Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(24, 22, 22, 18), Child = sp,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
         };
         cancelAsk = () => Done(buttons.Length - 1);
         ModalHost.Children.Add(card);
         ModalHost.Visibility = Visibility.Visible;
+#if MAC
+        PreviewKeyDown += esc;
+#else
         KeyDown += esc;
+#endif
         return tcs.Task;
     }
 
     Action cancelAsk;
+    bool askRisky;
+    /// <summary>A question whose first button destroys something for good (on a Mac: red, and Return doesn't press it).</summary>
+    Task<int> AskRisky(string title, string message, params string[] buttons) { askRisky = true; return Ask(title, message, buttons); }
     bool ModalOpen => ModalHost.Visibility == Visibility.Visible;
 
     // ===================== keyboard =====================
 
     void OnKeyDown(object sender, KeyEventArgs e)
     {
+#if MAC
+        if (!MacMenu.FirstTime(this, e)) { e.Handled = true; return; } // the menu bar has just done it
+#endif
         if (ModalOpen) return;
+#if MAC
+        if (e.Key == Key.Escape && ColorPopup.CloseOpen()) { e.Handled = true; return; }
+#endif
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var mods = Keyboard.Modifiers;
         bool ctrl = mods.HasFlag(ModifierKeys.Control), shift = mods.HasFlag(ModifierKeys.Shift);
@@ -346,6 +378,9 @@ public partial class MainWindow : Window
         if (FilePage.Visibility == Visibility.Visible)
         {
             if (key == Key.Escape) { HideFilePage(); e.Handled = true; }
+#if MAC
+            else if (ctrl && (key == Key.OemOpenBrackets || key == Key.Left && Keyboard.FocusedElement is not TextBox)) { HideFilePage(); e.Handled = true; }
+#endif
             return;
         }
         if (Keyboard.FocusedElement is TextBox) { if (key == Key.Escape) { View.Focus(); e.Handled = true; } return; }
@@ -385,6 +420,7 @@ public partial class MainWindow : Window
 #if MAC
                 case Key.OemComma: OpenSettings(); break;
                 case Key.W: Close(); break;
+                case Key.M: WindowState = WindowState.Minimized; break;
 #endif
                 default: return;
             }
@@ -455,6 +491,9 @@ public partial class MainWindow : Window
 
     void RestoreWindow()
     {
+#if MAC
+        Opened += (s, e) => FitToScreen();
+#endif
         if (!double.IsNaN(Settings.WinX) && Settings.WinW > 400)
         {
 #if MAC
@@ -495,6 +534,7 @@ public partial class MainWindow : Window
             if (r == 0 && !await Save()) return;
             closingConfirmed = true;
             Close();
+            if (IsVisible) closingConfirmed = false; // something kept the window open: ask again next time
             return;
         }
         SaveWindow();
@@ -523,6 +563,7 @@ public partial class MainWindow : Window
         catch { }
         PaintNotice.CloseAll();
         Close();
+        if (IsVisible) quitForUpdate = false;
     }
 
     /// <summary>After the canvas is cropped/expanded, fit it if it overflows the screen.</summary>

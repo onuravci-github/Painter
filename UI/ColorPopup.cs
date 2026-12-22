@@ -38,7 +38,7 @@ public sealed class ColorPopup
         sv.Clip = new RectangleGeometry(new Rect(0, 0, SW, SH), 8, 8);
 
         var hues = Enumerable.Range(0, 7).Select(i => FromHsv(i * 60, 1, 1)).ToArray();
-        hue = new Border { Height = 14, CornerRadius = new CornerRadius(7), Background = U.Grad(hues, 0), Cursor = Cursors.Hand, Margin = new Thickness(0, 12, 0, 0) };
+        hue = new Border { Height = 14, CornerRadius = new CornerRadius(7), Background = U.Grad(hues, 0), Cursor = U.Click, Margin = new Thickness(0, 12, 0, 0) };
         hueMark = new Border { Width = 8, Height = 18, CornerRadius = new CornerRadius(4), Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(0xB9, 0xBF, 0xCA)), BorderThickness = new Thickness(1), IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, -2, 0, -2) };
         var hueGrid = new Grid { Width = SW };
         hueGrid.Children.Add(hue);
@@ -82,8 +82,13 @@ public sealed class ColorPopup
 
     public SKColor Current { get { var c = FromHsv(h, s, v); return new SKColor(c.R, c.G, c.B); } }
 
+    static ColorPopup shown;
+    /// <summary>Esc closes the open color picker. False if none is open.</summary>
+    public static bool CloseOpen() { if (shown?.pop.IsOpen != true) return false; shown.pop.IsOpen = false; return true; }
+
     public void Open(UIElement target, SKColor c)
     {
+        shown = this;
         Set(c, true);
         pop.PlacementTarget = target;
         pop.IsOpen = true;

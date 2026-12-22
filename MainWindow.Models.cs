@@ -67,7 +67,7 @@ public partial class MainWindow
         sp.Children.Add(bar);
         var text = new TextBlock { Text = Loc.T("models.connecting"), Foreground = U.Sub, Margin = new Thickness(0, 8, 0, 0) };
         sp.Children.Add(text);
-        sp.Children.Add(new TextBlock { Text = Loc.F("models.where", ModelStore.Dir), Foreground = U.Sub, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
+        sp.Children.Add(new TextBlock { Text = Loc.F("models.where", U.ShowPath(ModelStore.Dir)), Foreground = U.Sub, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         var cancel = U.Btn(Loc.T("common.cancel"), null, () => cts.Cancel());
         cancel.MinWidth = 90;

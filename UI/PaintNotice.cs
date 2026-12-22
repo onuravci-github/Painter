@@ -91,6 +91,9 @@ public sealed class PaintNotice : Window
 #endif
         Topmost = true; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; Focusable = false;
         SizeToContent = SizeToContent.Height; Width = 404;
+#if MAC
+        Width = 470; // three buttons in one line
+#endif
         FontSize = 13;
 #if !MAC
         FontFamily = new FontFamily("Segoe UI");
@@ -170,10 +173,16 @@ public sealed class PaintNotice : Window
             var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
 #if MAC
             row.LineSpacing = 6; // longer button texts may need a second line
-#endif
+            row.HorizontalAlignment = HorizontalAlignment.Right;
+            foreach (var (label, act, primary) in Enumerable.Reverse(d.Actions)) // the action stands at the right
+#else
             foreach (var (label, act, primary) in d.Actions)
+#endif
             {
                 var b = new Button { Style = U.S(primary ? "PrimaryBtn" : "FlatBtn"), Content = label, Padding = new Thickness(12, 5, 12, 6), Margin = new Thickness(0, 0, 8, 0), FontSize = 12.5, Focusable = false };
+#if MAC
+                b.FontSize = 13; b.MinHeight = 28;
+#endif
                 var a = act;
                 b.Click += (s, e) => { e.Handled = true; try { a?.Invoke(); } catch { } Dismiss(); };
                 row.Children.Add(b);
@@ -188,7 +197,7 @@ public sealed class PaintNotice : Window
         body.Children.Add(thumb);
         body.Children.Add(sp);
 
-        var close = new Button { Style = U.S("IconBtn"), Content = Icons.Get("close", 12, 2, U.Sub), Width = 26, Height = 26, Focusable = false, ToolTip = Loc.T("notice.close"),
+        var close = new Button { Style = U.S("IconBtn"), Content = Icons.Get("close", 12, 2, U.Sub), Width = 28, Height = 28, Focusable = false, ToolTip = Loc.T("notice.close"),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 8, 0) };
         close.Click += (s, e) => { e.Handled = true; Dismiss(); };
 

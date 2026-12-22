@@ -208,8 +208,13 @@ public partial class MainWindow
         {
             var ok = new Button { Style = U.S("PrimaryBtn"), Content = U.IconText("check", Loc.T("main.crop"), 16), Padding = new Thickness(12, 5, 14, 5), Margin = new Thickness(2, 0, 4, 0), ToolTip = Loc.T("top.crop_tip") };
             ok.Click += (s, e) => TCanvas.ApplyPending();
+#if MAC
+            Btn("close", Loc.T("common.cancel") + " (Esc)", () => TCanvas.CancelPending()); // the action stands at the right
+            SelActRow.Children.Add(ok);
+#else
             SelActRow.Children.Add(ok);
             Btn("close", Loc.T("common.cancel") + " (Esc)", () => TCanvas.CancelPending());
+#endif
         }
         else if (Doc?.Sel != null)
         {
@@ -297,6 +302,9 @@ public partial class MainWindow
     {
         Painter.Theme.Apply(t);
         Settings.Theme = t.Id; Settings.Save();
+#if MAC
+        ThemeLines();
+#endif
         colorPop = null;
         UpdateLayersBg();
         View.InvalidateAll();

@@ -19,7 +19,11 @@ public partial class MainWindow
         var t = new ScaleTransform(s, s); t.Freeze();
         foreach (FrameworkElement e in new FrameworkElement[] { TopBarBorder, StatusBorder, SideBorder, DrawStrip, SelBar, SelActBar, LayersCard, Bar3D, BusyBox, ToastBox, FilePage, ModalHost })
             e.LayoutTransform = t;
+#if MAC
+        View.FitInsetRight = 304 * s; // the layer list is a little wider: larger buttons
+#else
         View.FitInsetRight = 284 * s;
+#endif
         View.FitInsetTop = 84 * s; // when centered, don't touch the top-left selection bar
         MinWidth = Math.Min(1100 * s, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(620 * s, SystemParameters.WorkArea.Height);

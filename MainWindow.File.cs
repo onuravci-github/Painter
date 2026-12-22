@@ -129,7 +129,7 @@ public partial class MainWindow
         // replacing the opened picture: ask once per file
         if (File.Exists(Doc.FilePath) && !string.Equals(replaceConfirmed, Doc.FilePath, StringComparison.OrdinalIgnoreCase))
         {
-            int r = await Ask(Loc.T("file.replace_title"), Loc.F("file.replace_msg", System.IO.Path.GetFileName(Doc.FilePath), System.IO.Path.GetDirectoryName(Doc.FilePath)),
+            int r = await AskRisky(Loc.T("file.replace_title"), Loc.F("file.replace_msg", System.IO.Path.GetFileName(Doc.FilePath), U.ShowPath(System.IO.Path.GetDirectoryName(Doc.FilePath))),
                 Loc.T("file.replace"), Loc.T("file.save_copy"), Loc.T("common.cancel"));
             if (r == 2) return false;
             if (r == 1) return await SaveImageDialog(System.IO.Path.GetExtension(Doc.FilePath));
@@ -528,7 +528,7 @@ public partial class MainWindow
         nameBox.LostKeyboardFocus += (s, e) => { if (nameBox.Text.Trim() != ProjectName) { RenameProject(nameBox.Text); nameBox.Text = ProjectName; } };
         right.Children.Add(nameBox);
         // where it is saved: a long path keeps its end (the folder and file name), the whole path is in the tooltip
-        string where = Doc.FilePath != null ? ShortFolder(Doc.FilePath, 62) : Loc.T("file.not_saved_ask");
+        string where = Doc.FilePath != null ? ShortFolder(U.ShowPath(Doc.FilePath), 62) : Loc.T("file.not_saved_ask");
         right.Children.Add(new TextBlock { Text = where + (Doc.FilePath != null && Doc.Dirty ? "  ·  " + Loc.T("file.unsaved_changes") : ""), Foreground = U.Sub, FontSize = 12, Margin = new Thickness(0, 8, 0, 12), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 560, ToolTip = Doc.FilePath });
         var row = new WrapPanel();
         var save = U.Btn(Loc.T("file.save_project"), "save", () => { _ = SaveProject(); }, true, Loc.T("file.save_project_tip"));
@@ -577,7 +577,11 @@ public partial class MainWindow
         // left menu
         var left = new Border { Background = U.BtnBg, BorderBrush = U.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
         var nav = new StackPanel { Margin = new Thickness(14, 16, 14, 16) };
+#if MAC
+        var back = new Button { Style = U.S("BackBtn"), Content = U.IconText("back", Loc.T("file.back"), 18), HorizontalAlignment = HorizontalAlignment.Left, ToolTip = Loc.T("file.back_tip") };
+#else
         var back = new Button { Style = U.S("IconBtn"), Content = U.IconText("back", Loc.T("file.back"), 18), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 6, 12, 6) };
+#endif
         back.Click += (s, e) => HideFilePage();
         nav.Children.Add(back);
         // app logo + name
@@ -633,7 +637,7 @@ public partial class MainWindow
         FilePage.Children.Add(outer);
     }
 
-    string QuickSaveTip => Loc.F("file.quick_save_tip", LastExportExt.TrimStart('.').ToUpperInvariant(), ExportDir);
+    string QuickSaveTip => Loc.F("file.quick_save_tip", LastExportExt.TrimStart('.').ToUpperInvariant(), U.ShowPath(ExportDir));
 
     // ===================== New picture (dialog) =====================
 
@@ -684,12 +688,20 @@ public partial class MainWindow
         create.MinWidth = 90;
         var cancel = U.Btn(Loc.T("common.cancel"), null, Close);
         cancel.MinWidth = 90; cancel.Margin = new Thickness(8, 0, 0, 0);
+#if MAC
+        create.Style = cancel.Style = U.S("Dialog"); cancel.Margin = new Thickness(0); create.Margin = new Thickness(8, 0, 0, 0);
+        row.Children.Add(cancel); row.Children.Add(create);
+#else
         row.Children.Add(create); row.Children.Add(cancel);
+#endif
         sp.Children.Add(row);
 
         keys = (s, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+#if MAC
+            else if (e.Key == Key.Enter) { e.Handled = true; CreateCustom(); }
+#endif
             else if (e.Key == Key.Enter && (Keyboard.FocusedElement == wBox || Keyboard.FocusedElement == hBox)) { e.Handled = true; CreateCustom(); }
         };
         var dlg = new Border
@@ -722,7 +734,7 @@ public partial class MainWindow
         var sp = new StackPanel { Width = 160 };
         sp.Children.Add(new Border { Height = 112, Background = Checker(), CornerRadius = new CornerRadius(6), Child = img, ClipToBounds = true });
         sp.Children.Add(new TextBlock { Text = System.IO.Path.GetFileName(path), Margin = new Thickness(2, 8, 2, 0), TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold });
-        sp.Children.Add(new TextBlock { Text = System.IO.Path.GetDirectoryName(path), Margin = new Thickness(2, 1, 2, 0), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11, Foreground = U.Sub });
+        sp.Children.Add(new TextBlock { Text = U.ShowPath(System.IO.Path.GetDirectoryName(path)), Margin = new Thickness(2, 1, 2, 0), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11, Foreground = U.Sub });
         var b = new Button { Style = U.S("FlatBtn"), Content = sp, Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 10), Background = U.Card, ToolTip = path };
         b.Click += async (s, e) => await OpenPath(path);
         _ = Task.Run(() =>

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Media;
 
 namespace Painter;
 
@@ -16,5 +17,8 @@ static class Program
         return Build().StartWithClassicDesktopLifetime(args);
     }
 
-    public static AppBuilder Build() => AppBuilder.Configure<App>().UsePlatformDetect();
+    public static AppBuilder Build() => AppBuilder.Configure<App>().UsePlatformDetect().WithPainterFont();
+
+    /// <summary>Inter for the interface (as in all Creaps apps on a Mac), also in the tests' pictures. Text in people's pictures keeps its own font.</summary>
+    public static AppBuilder WithPainterFont(this AppBuilder b) => b.WithInterFont().With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" });
 }

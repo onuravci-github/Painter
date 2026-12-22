@@ -65,7 +65,9 @@ public static class Loc
     /// <summary>Shortcuts in a text the way a Mac writes them: Ctrl+Shift+S → ⇧⌘S, Alt → ⌥.</summary>
     public static string Keys(string s)
     {
-        if (string.IsNullOrEmpty(s) || !(s.Contains("Ctrl") || s.Contains("Alt") || s.Contains("Shift"))) return s;
+        if (string.IsNullOrEmpty(s)) return s;
+        s = s.Replace("(Delete)", "(⌫)").Replace("(Enter)", "(Return)");
+        if (!(s.Contains("Ctrl") || s.Contains("Alt") || s.Contains("Shift"))) return s;
         static string R(string t, string p, string to) => System.Text.RegularExpressions.Regex.Replace(t, p, to);
         s = R(s, @"\bCtrl\+Shift\+(?=[A-Z0-9]\b)", "⇧⌘");
         s = R(s, @"\bCtrl\+(?=[A-Z0-9]\b)", "⌘");

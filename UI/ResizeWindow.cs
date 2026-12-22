@@ -49,7 +49,12 @@ public sealed class ResizeWindow : Window
         { Settings.NoSave = true; set.RzPercentMode = false; set.RzW = 1080; set.RzH = 1080; set.RzFit = (int)FitMode.Pad; set.RzPad = "#FF000000"; set.RzFormat = "png"; }
 #endif
         Title = Loc.T("resize.window_title");
-        Width = 470; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
+#if MAC
+        Width = 500; preview.TextWrapping = TextWrapping.Wrap; MacMenu.Small(this);
+#else
+        Width = 470;
+#endif
+        SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = U.Panel;
 #if !MAC

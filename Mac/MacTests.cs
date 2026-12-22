@@ -3,6 +3,8 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Input;
+using NativeMenu = Avalonia.Controls.NativeMenu;
+using NativeMenuItem = Avalonia.Controls.NativeMenuItem;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Creaps.Updates;
@@ -18,9 +20,10 @@ namespace Painter;
 ///   --samples=folder        writes the sample documents · --compare=folder  opens and compares samples written by the other system
 ///   --uitest=folder         works the window with mouse and keyboard, takes a picture of every screen
 ///   --aitest=folder         the AI models in CREAPS_DATA_DIR/local/models on a test picture (no download)
+///   --menutest=folder       the real menu bar and real key presses on a Mac with a desktop (MacTests.Menu.cs)
 ///   --getmodels=folder      downloads those models (only used by the workflow, when asked for)
 /// </summary>
-static class MacTests
+static partial class MacTests
 {
     static int fail, pass;
     static void Check(string name, bool ok, object info = null) { if (ok) pass++; else fail++; Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name + (info == null ? "" : "  [" + info + "]")); }
@@ -29,7 +32,7 @@ static class MacTests
     {
         code = 0; string V(string k) => args.FirstOrDefault(a => a.StartsWith(k))?[k.Length..].Trim('"');
         (string dir, Action<string> run) = V("--enginetest=") is string e ? (e, (Action<string>)Engine) : V("--samples=") is string s ? (s, SampleDocs.Write) : V("--compare=") is string c ? (c, d => SampleDocs.Check(d, Check))
-            : V("--uitest=") is string u ? (u, Ui) : V("--aitest=") is string a ? (a, Ai) : V("--getmodels=") is string g ? (g, GetModels) : (null, null);
+            : V("--uitest=") is string u ? (u, Ui) : V("--aitest=") is string a ? (a, Ai) : V("--getmodels=") is string g ? (g, GetModels) : V("--menutest=") is string m ? (m, MenuTest) : (null, null);
         if (run == null) return false;
         if (!AppPaths.IsTestData) { Console.WriteLine("CREAPS_DATA_DIR is not set"); code = 2; return true; }
         try { run(dir); } catch (Exception x) { Check("no exception", false, x); }
@@ -123,7 +126,7 @@ static class MacTests
     static MainWindow Start(string dir)
     {
         shots = dir; Directory.CreateDirectory(dir);
-        AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        AppBuilder.Configure<App>().WithPainterFont().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         Dispatcher.UIThread.UnhandledException += (_, e) => { e.Handled = true; Check("no error in the window", false, e.Exception); };
         MainWindow.ProjectsDirOverride = Path.Combine(dir, "projects");
         var w = App.CreateMain(); w.Settings.LastExportDir = dir; w.Settings.ObjectsOnNewLayer = true; w.Settings.UiScale = 1; w.Width = 1440; w.Height = 900; w.Show(); w.TestUiScale(1); Pump(0.5); return w;
@@ -231,6 +234,47 @@ static class MacTests
             Check("a picture dropped on the canvas becomes a layer", w.Doc.Layers.Count == before + 1, w.Doc.Layers.Count);
         }
         else Console.WriteLine("----  file drop: no file access in this test window, not tested");
+
+        // --- the look on a Mac (_Brand\MAC-UI.md)
+        MacMenu.Window(w); Pump(0.1);
+        w.SetDoc(SampleDocs.All.First(s => s.name == "layers").make()); w.SelectBrush(BrushKind.Brush); Pump(0.3);
+        void Looks(string where, Visual root)
+        {
+            var seen = root.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0).ToList();
+            var small = seen.OfType<Avalonia.Controls.TextBlock>().Where(t => !string.IsNullOrEmpty(t.Text) && t.FontSize < 12).Select(t => $"{t.Text} {t.FontSize}").Distinct().ToList(); Check(where + ": no text below 12", small.Count == 0, string.Join(", ", small.Take(8)));
+            var tiny = seen.Where(c => c is Button or CheckBox or Slider || (c is Border b && b.CornerRadius.TopLeft >= 12 && b.Width is > 5 and < 30 && b.ToolTip != null)).Where(c => c.FindAncestorOfType<Avalonia.Controls.Primitives.Track>() == null && (c.Bounds.Width < 27.5 || c.Bounds.Height < 27.5)).Select(c => $"{c.GetType().Name} {c.ToolTip} {c.Bounds.Width:0}x{c.Bounds.Height:0}").Distinct().ToList(); Check(where + ": everything to click is at least 28 x 28", tiny.Count == 0, string.Join(", ", tiny.Take(8)));
+            var cut = seen.OfType<Avalonia.Controls.TextBlock>().Where(t => t.TextTrimming == TextTrimming.None && t.TextWrapping == TextWrapping.NoWrap && !string.IsNullOrEmpty(t.Text) && t.DesiredSize.Width - t.Margin.Left - t.Margin.Right > t.Bounds.Width + 1).Select(t => t.Text).Distinct().ToList(); Check(where + ": no text is cut off", cut.Count == 0, string.Join(", ", cut.Take(8)));
+        }
+        Looks("draw", w); K(Key.C); Looks("canvas", w); w.SetDoc(CollageOps.NewDoc(2000, 2000, 5)); w.SelectTool(w.TCollage); CollageOps.Change(w.Doc, "photo", () => w.Doc.Collage.Cells[0].Src = Pix.Load(ph)); w.TCollage.Sel = 0; w.BuildOptions(); Pump(0.2); Looks("collage", w); w.SelectTool(w.TText); Pump(0.2); Looks("text", w);
+        w.ShowFilePage(); Pump(0.3); Looks("file page", w); K(Key.Left, Cmd); Pump(0.2); Check("⌘← leaves the file page", !w.FilePageOpen); w.ShowNewDialog(); Pump(0.2); Looks("new picture", w); K(Key.Escape);
+        foreach (var t in Theme.All) { var c = MacColors.Readable(t); double Min(string f, params string[] on) => on.Min(b => MacColors.Contrast(c[f], c[b])); Check($"theme {t.Id}: texts can be read", Min("Sub", "Panel", "Card", "Btn", "Tint", "Hover", "Sub2") >= 4.5 && Min("Ink", "Panel", "Card", "Btn", "Tint") >= 4.5 && Min("AccentInk", "Tint") >= 4.5 && Min("OnAccent", "AccentBtn") >= 4.5 && Min("OnAccent", "Accent", "Accent2") >= 3, $"{Min("Sub", "Panel", "Card", "Btn", "Tint"):0.0} {Min("OnAccent", "AccentBtn"):0.0} {Min("OnAccent", "Accent", "Accent2"):0.0}"); }
+        Check("the interface font is Inter with real weights, pictures keep their own", new Typeface(FontFamily.Default).GlyphTypeface?.FamilyName == "Inter" && TextRender.Face(new TextInfo("x", TextRender.Fonts[0], 20, SKColors.Black, false, false, 0)).FamilyName != "Inter", new Typeface(FontFamily.Default).GlyphTypeface?.FamilyName);
+
+        foreach (var t in Theme.All) { w.TestLayerTheme(t.Id); Check($"theme {t.Id}: the zoom text follows", MacColors.Contrast((w.ZoomRow.Children.OfType<TextBlock>().First().Foreground as SolidColorBrush).Color.ToString().Replace("#ff", "#"), t.C["Sub2"]) > 4.5); } w.TestLayerTheme("night"); w.BuildOptions();
+
+        // the small screen of a 13-inch MacBook, and the smallest window
+        w.SetDoc(SampleDocs.All.First(s => s.name == "objects").make()); w.SelectBrush(BrushKind.Brush); foreach (var (ww, wh) in new[] { (1440, 762), (1280, 800), (1100, 620) }) { w.Width = ww; w.Height = wh; Pump(0.3); v.Fit(); Shot($"24-window-{ww}", w); var bar = w.SelBar; var list = w.LayersCard; Check($"window {ww}: tool bar and layer list don't overlap", bar.TranslatePoint(new Point(bar.Bounds.Width, 0), w).Value.X <= list.TranslatePoint(default, w).Value.X); }
+        w.Width = 1440; w.Height = 900; Pump(0.2);
+
+        // questions: Cancel left, action right, "Don't Save" alone; Return and Esc
+        List<string> Row() => w.ModalHost.GetVisualDescendants().OfType<Button>().OrderBy(b => b.TranslatePoint(default, w).Value.X).Select(b => string.Concat(b.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text))).ToList();
+        var d0 = w.Doc; DocOps.AddLayer(w.Doc); w.Close(); Pump(0.3); Check("unsaved: Don't Save | Cancel | Save", string.Join("|", Row()) == string.Join("|", Loc.T("main.dont_save"), Loc.T("common.cancel"), Loc.T("main.save")), string.Join("|", Row()));
+        w.SaveDialogHook = (a, b, c) => null; K(Key.Enter); Pump(0.3); Check("Return means Save; giving up the save dialog keeps the window and the work", w.IsVisible && w.Doc == d0 && w.Doc.Dirty && !w.TestClosing);
+        w.SaveDialogHook = (a, b, c) => Path.Combine(dir, "no such folder", "x.painter"); w.Close(); Pump(0.2); K(Key.Enter); Pump(0.4); Check("a save that fails keeps the window and the work", w.IsVisible && w.Doc.Dirty && !w.TestClosing); w.SaveDialogHook = null; K(Key.Escape);
+        var rq = w.TestRisky(); Pump(0.2); Shot("25-replace", w); K(Key.Enter); Check("Return doesn't replace a file for good", !rq.IsCompleted); K(Key.Escape); Check("Esc cancels it", rq.IsCompleted && rq.Result == 2);
+
+        // the menu bar: one language, keys, each key once
+        var menus = NativeMenu.GetMenu(w); var appMenu = NativeMenu.GetMenu(Application.Current); if (!appMenu.Items.OfType<NativeMenuItem>().Any(i => i.Header is "Services" || i.Header == Loc.T("mac.menu.services"))) foreach (var h in new[] { "Services", "Hide Painter", "Hide Others", "Show All", "Quit" }) appMenu.Add(new NativeMenuItem(h));
+        MacMenu.Translate(Application.Current); var texts = MacMenu.All(appMenu).Concat(MacMenu.All(menus)).Select(i => i.Header).ToList(); Console.WriteLine("----  menus: " + string.Join(" | ", texts));
+        Check("menu bar: complete and in one language", texts.Count >= 40 && new[] { "about", "settings", "updates", "services", "hide", "hide_others", "show_all", "quit", "file", "edit", "view", "window", "close", "paste", "select_all", "minimize" }.All(k => texts.Contains(Loc.T("mac.menu." + k))) && !texts.Any(t => string.IsNullOrEmpty(t) || t.Contains("mac.") || t.Contains("file.")), texts.Count);
+        var same = MacMenu.All(appMenu).Concat(MacMenu.All(menus)).Where(i => i.Gesture != null).GroupBy(i => i.Gesture.ToString()).Where(g => g.Count() > 1).ToList(); Check("menu bar: no key twice", same.Count == 0, string.Join(", ", same.Select(g => g.Key)));
+        double press = 1; MacMenu.EventTime = () => press; // here the test plays macOS: one number for each press
+        void MenuKey(Key k, RawInputModifiers m, bool menuFirst) { press++; var g = MacMenu.All(menus).First(i => i.Gesture?.Key == k && i.Gesture.KeyModifiers == (KeyModifiers)(int)m); void M() => ((Avalonia.Controls.INativeMenuItemExporterEventsImplBridge)g).RaiseClicked(); if (menuFirst) { M(); w.KeyPress(k, m, PhysicalKey.None, null); } else { w.KeyPress(k, m, PhysicalKey.None, null); M(); } Pump(0.25); }
+        w.SetDoc(Doc.Blank(300, 200, SKColors.White)); foreach (var first in new[] { true, false }) { DocOps.AddLayer(w.Doc); DocOps.AddLayer(w.Doc); int had = w.Doc.Layers.Count; Pump(0.2); MenuKey(Key.Z, Cmd, first); Check($"⌘Z that reaches menu and window ({(first ? "menu" : "window")} first) undoes once", w.Doc.Layers.Count == had - 1, $"{had} -> {w.Doc.Layers.Count}"); }
+        { DocOps.AddLayer(w.Doc); DocOps.AddLayer(w.Doc); int had = w.Doc.Layers.Count; Pump(0.2); Action slow = () => Thread.Sleep(400); w.Doc.StructureChanged += slow; MenuKey(Key.Z, Cmd, true); w.Doc.StructureChanged -= slow; Check("⌘Z undoes once, also when the picture is slow", w.Doc.Layers.Count == had - 1, $"{had} -> {w.Doc.Layers.Count}"); press++; w.KeyPress(Key.Z, Cmd, PhysicalKey.None, null); Pump(0.2); Check("the next ⌘Z counts again", w.Doc.Layers.Count == had - 2, w.Doc.Layers.Count); }
+        w.ShowNewDialog(); Pump(0.2); var field = w.ModalHost.GetVisualDescendants().OfType<TextBox>().First(); field.Focus(); field.Text = "7"; Pump(0.1); field.SelectAll(); field.Copy(); Pump(0.2); field.CaretIndex = 1; field.ClearSelection(); Pump(0.2); MenuKey(Key.V, Cmd, true); Pump(0.2); Check("⌘V in a field pastes once (menu first)", field.Text == "77", field.Text); MenuKey(Key.V, Cmd, false); Pump(0.2); Check("⌘V in a field pastes once (field first)", field.Text == "777", field.Text); K(Key.Escape);
+
+        MacMenu.EventTime = MacNative.EventTime;
 
         // --- unsaved work is written for the next start
         w.SetDoc(Doc.Blank(300, 200, SKColors.White)); DocOps.AddLayer(w.Doc); w.TestQuitForUpdate(); Pump(0.5); var rec = Path.Combine(Settings.RecoveryDir, "recovery.painter"); Check("closing for an update keeps unsaved work", !w.IsVisible && File.Exists(rec) && FileIO.LoadProject(rec).Layers.Count == 2);

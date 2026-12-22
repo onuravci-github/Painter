@@ -11,8 +11,13 @@ public sealed class Settings
     public string Color2 = "#FFFFFFFF";
     public List<string> Custom = new();
     public string Brush = nameof(BrushKind.Brush);
+#if MAC
+    public double WinX = double.NaN, WinY = double.NaN, WinW = 1280, WinH = 800;
+    public bool WinMax = false;
+#else
     public double WinX = double.NaN, WinY = double.NaN, WinW = 1440, WinH = 900;
     public bool WinMax = true;
+#endif
     public float FillTol = 0.25f;
     public bool FillAll = true;
     public bool Resample = true;

@@ -20,6 +20,9 @@ public partial class MainWindow
         int r = await Ask(title, msg, now, later);
         if (r != 0) return;
         if (!await ConfirmDiscard()) return;
+#if MAC
+        while (Resizing) await Task.Delay(300);
+#endif
         try
         {
 #if MAC
@@ -32,5 +35,6 @@ public partial class MainWindow
         catch { }
         closingConfirmed = true;
         Close();
+        if (IsVisible) closingConfirmed = false;
     }
 }
