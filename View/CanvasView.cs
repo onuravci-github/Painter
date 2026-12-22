@@ -17,7 +17,7 @@ public struct ToolInput
 /// The element that draws the canvas. Pixels are written directly into a WriteableBitmap with SkiaSharp;
 /// only the changed region is recomposited. Tool graphics (handles, selection) live in the OverlayView on top.
 /// </summary>
-public sealed class CanvasView : FrameworkElement
+public sealed partial class CanvasView : DrawnElement
 {
     public Doc Doc { get; private set; }
     /// <summary>Device pixels per document pixel; Ox/Oy are the offset in device pixels.</summary>
@@ -139,6 +139,9 @@ public sealed class CanvasView : FrameworkElement
         if (wb == null || w != pw || h != ph)
         {
             if (wb != null && !fitPending) { Ox += (w - pw) / 2f; Oy += (h - ph) / 2f; Ox = MathF.Round(Ox); Oy = MathF.Round(Oy); }
+#if MAC
+            wb?.Dispose(); // a Retina-sized picture: do not wait for the garbage collector
+#endif
             wb = new WriteableBitmap(w, h, 96 * Dpi, 96 * Dpi, PixelFormats.Pbgra32, null);
             pw = w; ph = h; full = true;
             InvalidateVisual();
@@ -160,6 +163,9 @@ public sealed class CanvasView : FrameworkElement
             wb.AddDirtyRect(new Int32Rect(r.Left, r.Top, r.Width, r.Height));
         }
         finally { wb.Unlock(); }
+#if MAC
+        InvalidateVisual();
+#endif
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -168,7 +174,11 @@ public sealed class CanvasView : FrameworkElement
         if (wb != null) dc.DrawImage(wb, new Rect(0, 0, pw / Dpi, ph / Dpi));
     }
 
+#if MAC
+    protected override void OnResized() => InvalidateAll();
+#else
     protected override void OnRenderSizeChanged(SizeChangedInfo info) { base.OnRenderSizeChanged(info); InvalidateAll(); }
+#endif
 
     SKShader Checker()
     {
@@ -194,18 +204,18 @@ public sealed class CanvasView : FrameworkElement
 
     void DrawScene(SKCanvas c)
     {
-        c.Clear(Theme.Current.Sk("Area"));
+        c.Clear(Painter.Theme.Current.Sk("Area"));
         if (Doc == null) return;
         var m = DocToDev;
         var cr = CanvasDevRect();
-        using (var sp = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(Theme.Current.Dark ? 120 : 40)), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(6 * Dpi)), IsAntialias = true })
+        using (var sp = new SKPaint { Color = new SKColor(0, 0, 0, (byte)(Painter.Theme.Current.Dark ? 120 : 40)), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(6 * Dpi)), IsAntialias = true })
             c.DrawRect(SKRect.Create(cr.Left, cr.Top + (float)(2 * Dpi), cr.Width, cr.Height), sp);
         c.Save();
         c.ClipRect(cr);
         if (Doc.Transparent) using (var cp = new SKPaint { Shader = Checker() }) c.DrawRect(cr, cp);
         else using (var pp = new SKPaint { Color = Doc.Paper }) c.DrawRect(cr, pp);
         bool pix = Z >= 2f;
-        foreach (var L in Doc.Layers) Render.DrawLayer(c, L, m, Z, pix, lp);
+        foreach (var L in Doc.Layers) Painter.Render.DrawLayer(c, L, m, Z, pix, lp);
         if (Win != null && Win.Settings.Grid && Win.Settings.GridSize > 1)
         {
             float step = Win.Settings.GridSize * Z;
@@ -222,7 +232,7 @@ public sealed class CanvasView : FrameworkElement
         {
             c.Save();
             c.ClipRect(cr, SKClipOperation.Difference);
-            Render.DrawLayer(c, Doc.Active, m, Z, pix, lp, Doc.Active.Opacity * 0.32f);
+            Painter.Render.DrawLayer(c, Doc.Active, m, Z, pix, lp, Doc.Active.Opacity * 0.32f);
             c.Restore();
         }
     }
@@ -393,6 +403,10 @@ public sealed class CanvasView : FrameworkElement
         var dev = Dev(e.GetPosition(this));
         if (V3.Visible) { V3.Wheel(e.Delta); return; }
         if (Tool != null && Tool.Wheel(Input(e, e.GetPosition(this)), e.Delta)) return;
+#if MAC
+        // two fingers on a trackpad move the canvas (⌘ or ⌥: zoom, like pinching); a mouse wheel zooms as on Windows
+        if (e.Smooth && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0) { Ox += (float)(e.Raw.X * 50 * Dpi); Oy += (float)(e.Raw.Y * 50 * Dpi); AfterView(); return; }
+#endif
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) { Ox += (float)(e.Delta * Dpi * 0.6); AfterView(); return; }
         ZoomAt(dev, Z * MathF.Pow(1.0017f, e.Delta));
     }

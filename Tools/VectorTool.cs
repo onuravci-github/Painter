@@ -222,8 +222,8 @@ public sealed class VectorTool : Tool
         var b = HBox(v);
         var m = VecRender.RotMatrix(v);
         var c = Dip(m.MapPoint(new SKPoint(b.MidX, b.MidY))); var top = Dip(m.MapPoint(new SKPoint(b.MidX, b.Top)));
-        var dir = top - c;
-        if (dir.Length < 1) dir = new Vector(0, -1); else dir.Normalize();
+        Vector dir = top - c;
+        if (dir.Length < 1) dir = new Vector(0, -1); else dir /= dir.Length;
         return top + dir * 30;
     }
 

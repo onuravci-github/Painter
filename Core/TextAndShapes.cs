@@ -7,9 +7,28 @@ public sealed record TextInfo(string Text, string Font, float Size, SKColor Colo
 
 public static class TextRender
 {
+#if MAC
+    public static readonly string[] Fonts = { "Helvetica Neue", "Georgia", "Arial Black", "Menlo", "Comic Sans MS", "Bradley Hand", "Times New Roman", "Impact" };
+#else
     public static readonly string[] Fonts = { "Segoe UI", "Georgia", "Arial Black", "Consolas", "Comic Sans MS", "Segoe Script", "Times New Roman", "Impact" };
+#endif
 
-    public static SKTypeface Face(TextInfo t) => SKTypeface.FromFamilyName(t.Font,
+    // fonts only one system has, and their counterpart on the other: a text made on a Mac can be edited on Windows and the other way round.
+    // The project keeps the original name.
+    static readonly (string win, string mac)[] Twins = { ("Segoe UI", "Helvetica Neue"), ("Consolas", "Menlo"), ("Segoe Script", "Bradley Hand") };
+    /// <summary>The font to draw with on this computer.</summary>
+    public static string Local(string font)
+    {
+        foreach (var (win, mac) in Twins)
+#if MAC
+            if (font == win) return mac;
+#else
+            if (font == mac) return win;
+#endif
+        return font;
+    }
+
+    public static SKTypeface Face(TextInfo t) => SKTypeface.FromFamilyName(Local(t.Font),
         t.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal, SKFontStyleWidth.Normal,
         t.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright) ?? SKTypeface.Default;
 

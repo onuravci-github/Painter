@@ -1,0 +1,24 @@
+# Texts only the Mac version has, or says differently. Read after Strings.en.txt.
+# Shortcuts need no copies here: "Ctrl+S" in the shared texts is shown as ⌘S (Loc.Keys).
+mac.menu.settings=Settings…
+mac.menu.file=File
+mac.menu.edit=Edit
+mac.menu.view=View
+mac.menu.copy=Copy Picture
+mac.menu.fit=Fit to Screen
+mac.menu.zoom_in=Zoom In
+mac.menu.zoom_out=Zoom Out
+mac.menu.view3d=Layers in 3D
+mac.resize=Resize pictures…
+mac.resize_tip=One or many pictures at once: percent or pixels, format, quality
+mac.update.installing=Downloading Painter {0}…
+mac.update.move=To update from inside Painter, move it to the Applications folder first.
+main.grid_tip=Grid: shown on the canvas, moves go in steps (right-click or ⌃-click: spacing)
+notice.show_folder=Show in Finder
+resize.open_folder=Show in Finder
+settings.notifications_tip=A small notice at the bottom-right of the screen when saving, exporting or a model download finishes while Painter is in the background
+mac.update.failed_title=The update couldn't be installed
+mac.update.failed=You still have the version you had before, and nothing is lost. You can download the new version from its page and drag it to Applications.
+mac.update.norights=Your user account can't replace apps in this folder, so Painter can't update itself here. Download the new version from its page and drag it to Applications; macOS will ask for an administrator's password. Your settings are kept.
+mac.update.page=Open the download page
+mac.update.resizing=Pictures are being resized. Update when they are done.

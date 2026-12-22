@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#if !MAC
 using System.Windows;
+#endif
 using SkiaSharp;
 
 namespace Painter;
@@ -247,6 +249,12 @@ public static class FileIO
 
     // ---------- clipboard ----------
 
+#if MAC
+    public static void CopyToClipboard(SKBitmap b) => MacClipboard.Copy(b);
+    public static Task<List<(SKBitmap bmp, string name)>> FromClipboardAsync() => MacClipboard.Paste();
+#else
+    public static Task<List<(SKBitmap bmp, string name)>> FromClipboardAsync() => Task.FromResult(FromClipboard());
+
     public static void CopyToClipboard(SKBitmap b)
     {
         var data = new DataObject();
@@ -300,4 +308,5 @@ public static class FileIO
         catch { }
         return list;
     }
+#endif
 }

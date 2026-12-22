@@ -12,11 +12,13 @@ namespace Painter;
 /// </summary>
 public partial class MainWindow
 {
+#if !MAC // the Mac version opens Creaps Hub but does not install it
     bool hubBusy;
     int hubPct = -1;
     MenuItem hubItem;   // the Hub row of the menu that is open now (updated live while installing)
+#endif
 
-#if LOCAL_TESTS
+#if LOCAL_TESTS && !MAC
     /// <summary>Tests: show the coffee button even while it is switched off.</summary>
     internal static bool CoffeePreview => Environment.GetEnvironmentVariable("CREAPS_COFFEE_PREVIEW") == "1";
     internal ContextMenu TestMenu;
@@ -48,6 +50,7 @@ public partial class MainWindow
 #endif
         m.Items.Add(new MenuItem { Header = new TextBlock { Text = "Creaps", Foreground = U.Sub, FontSize = 12 }, IsEnabled = false });
 
+#if !MAC
         hubItem = new MenuItem { StaysOpenOnClick = true };
         UpdateHubItem();
         hubItem.Click += (s, e) =>
@@ -62,6 +65,15 @@ public partial class MainWindow
         };
         m.Items.Add(hubItem);
         m.Closed += (s, e) => hubItem = null;
+#else
+        // offered only when Creaps Hub is on this Mac
+        if (CreapsLinks.HubInstalled)
+        {
+            var hub = new MenuItem { Header = U.IconText("hub", Loc.T("creaps.hub_open"), 16), ToolTip = Loc.T("creaps.hub_tip") };
+            hub.Click += (s, e) => { if (!CreapsLinks.OpenHub()) Toast(Loc.T("creaps.hub_open_failed"), seconds: 5); };
+            m.Items.Add(hub);
+        }
+#endif
 
         var mail = new MenuItem { Header = U.IconText("mail", Loc.T("creaps.feedback"), 16), ToolTip = Loc.F("creaps.feedback_tip", CreapsLinks.FeedbackAddress) };
         mail.Click += (s, e) => SendFeedback();
@@ -70,6 +82,7 @@ public partial class MainWindow
         if (CreapsLinks.CoffeeEnabled || CoffeePreview) m.Items.Add(CoffeeButton(() => m.IsOpen = false));
     }
 
+#if !MAC
     void UpdateHubItem()
     {
         if (hubItem == null) return;
@@ -103,20 +116,26 @@ public partial class MainWindow
         else { LogUpdate("hub install failed: " + err); Toast(Loc.T("creaps.hub_failed"), seconds: 6); }
     }
 
+#endif
+
     void SendFeedback()
     {
         string app = AppPaths.AppName, ver = AppVersion;
+#if MAC
+        bool ok = CreapsLinks.OpenUrl(CreapsLinks.FeedbackMailto(app, ver, Loc.IsTr));
+#else
         bool ok = CreapsLinks.HasMailApp()
             ? CreapsLinks.OpenUrl(CreapsLinks.FeedbackMailto(app, ver, Loc.IsTr))
             : CreapsLinks.OpenUrl(CreapsLinks.FeedbackGmailUrl(app, ver, Loc.IsTr));
+#endif
         if (!ok) Toast(Loc.F("creaps.feedback_failed", CreapsLinks.FeedbackAddress), seconds: 6);
     }
 
     /// <summary>Small warm pill: cup glyph + "Buy me a coffee". Opens CreapsLinks.CoffeeUrl.</summary>
     static FrameworkElement CoffeeButton(Action closeMenu)
     {
-        var warm = System.Windows.Media.Color.FromRgb(0xE8, 0x91, 0x3A);
-        Brush Tint(byte a) { var b = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, warm.R, warm.G, warm.B)); b.Freeze(); return b; }
+        var warm = WColor.FromRgb(0xE8, 0x91, 0x3A);
+        Brush Tint(byte a) { var b = new SolidColorBrush(WColor.FromArgb(a, warm.R, warm.G, warm.B)); b.Freeze(); return b; }
         Brush idle = Tint(0x22), hover = Tint(0x3A), line = Tint(0x66);
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(Icons.Get("coffee", 15, 1.9, new SolidColorBrush(warm)));

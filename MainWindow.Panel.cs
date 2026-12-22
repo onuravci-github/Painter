@@ -255,7 +255,7 @@ public partial class MainWindow
         {
             var dp = new DockPanel();
             var ch = Icons.Get("chevron", 14); DockPanel.SetDock(ch, Dock.Right); dp.Children.Add(ch);
-            dp.Children.Add(new TextBlock { Text = Settings.Font, FontFamily = new FontFamily(Settings.Font), FontSize = 15 });
+            dp.Children.Add(new TextBlock { Text = Settings.Font, FontFamily = new FontFamily(TextRender.Local(Settings.Font)), FontSize = 15 });
             fontBtn.Content = dp;
         }
         SetLabel();
@@ -520,7 +520,7 @@ public partial class MainWindow
         var own = new Border
         {
             Width = 30, Height = 30, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.collage_bg_custom"),
-            Background = fixedBg ? U.BtnBg : new SolidColorBrush(System.Windows.Media.Color.FromRgb(col.Bg.Red, col.Bg.Green, col.Bg.Blue)),
+            Background = fixedBg ? U.BtnBg : new SolidColorBrush(WColor.FromRgb(col.Bg.Red, col.Bg.Green, col.Bg.Blue)),
             BorderBrush = fixedBg ? U.Line : U.Accent, BorderThickness = new Thickness(fixedBg ? 1 : 3)
         };
         var plus = Icons.Get("plus", 16);
@@ -619,7 +619,11 @@ public partial class MainWindow
         foreach (var n in Collage.Templates[t])
         {
             var r = new Rectangle { Width = Math.Max(2, n.Width * size - 2.5), Height = Math.Max(2, n.Height * size - 2.5), RadiusX = 1.5, RadiusY = 1.5 };
+#if MAC
+            WpfExtensions.FollowInk(r, Shape.FillProperty);
+#else
             r.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Control), 1) });
+#endif
             Canvas.SetLeft(r, n.Left * size + 1.25); Canvas.SetTop(r, n.Top * size + 1.25);
             c.Children.Add(r);
         }
@@ -642,12 +646,12 @@ public partial class MainWindow
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
         // two colors: primary in front (left button), secondary behind (right button)
         var ring = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Brushes.White, Padding = new Thickness(3), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.color1_tip"),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = 0.2 } };
+            Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = 0.2 } };
         curColor = new Border { CornerRadius = new CornerRadius(19) };
         ring.Child = curColor;
         ring.MouseLeftButtonUp += (s, e) => { colorTarget2 = false; OpenColorPopup(ring); e.Handled = true; };
         var ring2 = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Brushes.White, Padding = new Thickness(3), Cursor = Cursors.Hand, ToolTip = Loc.T("panel.color2_tip"),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Opacity = 0.2 }, Margin = new Thickness(30, 22, 0, 0) };
+            Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Opacity = 0.2 }, Margin = new Thickness(30, 22, 0, 0) };
         curColor2 = new Border { CornerRadius = new CornerRadius(14) };
         ring2.Child = curColor2;
         ring2.MouseLeftButtonUp += (s, e) => { colorTarget2 = true; OpenColorPopup(ring2); e.Handled = true; };
@@ -661,7 +665,7 @@ public partial class MainWindow
         DockPanel.SetDock(plus, Dock.Right); DockPanel.SetDock(pick, Dock.Right);
         top.Children.Add(plus); top.Children.Add(pick);
         top.Children.Add(pair);
-        curHex = new TextBlock { FontSize = 13, Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), FontFamily = new FontFamily("Consolas") };
+        curHex = new TextBlock { FontSize = 13, Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), FontFamily = new FontFamily("Consolas, Menlo") };
         top.Children.Add(curHex);
         ColorArea.Children.Add(top);
 
@@ -670,7 +674,7 @@ public partial class MainWindow
             var b = new Border
             {
                 Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Margin = new Thickness(3.5),
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(c.Red, c.Green, c.Blue)),
+                Background = new SolidColorBrush(WColor.FromRgb(c.Red, c.Green, c.Blue)),
                 Cursor = Cursors.Hand, ToolTip = $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}"
             };
             b.MouseLeftButtonUp += (s, e) => SetColor(c);
@@ -703,8 +707,8 @@ public partial class MainWindow
     {
         if (curColor == null) return;
         var c = Color1;
-        curColor.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(c.Red, c.Green, c.Blue));
-        if (curColor2 != null) curColor2.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(Color2.Red, Color2.Green, Color2.Blue));
+        curColor.Background = new SolidColorBrush(WColor.FromRgb(c.Red, c.Green, c.Blue));
+        if (curColor2 != null) curColor2.Background = new SolidColorBrush(WColor.FromRgb(Color2.Red, Color2.Green, Color2.Blue));
         if (curHex != null) curHex.Text = $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}";
         foreach (var (b, sc) in palette)
         {

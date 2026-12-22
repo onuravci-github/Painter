@@ -33,15 +33,18 @@ public sealed class ResizeWindow : Window
     readonly StackPanel foot = new();
     TextBlock saveHint;
     bool busy, doneShown, cancelReq;
+    public bool Busy => busy;
     readonly Dictionary<string, (int w, int h)?> sizes = new();
     /// <summary>Files already processed in this window: files arriving later are processed on their own.</summary>
     readonly HashSet<string> processed = new(StringComparer.OrdinalIgnoreCase);
 
     public ResizeWindow(IEnumerable<string> paths)
     {
+#if !MAC
         AppQuit.Listen(this, () => { cancelReq = true; Close(); });
+#endif
         set = Settings.Load();
-#if LOCAL_TESTS
+#if LOCAL_TESTS && !MAC
         if (Environment.GetEnvironmentVariable("PAINTER_RESIZE_TEST") == "square")
         { Settings.NoSave = true; set.RzPercentMode = false; set.RzW = 1080; set.RzH = 1080; set.RzFit = (int)FitMode.Pad; set.RzPad = "#FF000000"; set.RzFormat = "png"; }
 #endif
@@ -49,14 +52,18 @@ public sealed class ResizeWindow : Window
         Width = 470; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = U.Panel;
+#if !MAC
         FontFamily = new FontFamily("Segoe UI");
         UseLayoutRounding = true;
+#endif
+#if !MAC
         try
         {
             var ico = System.IO.Path.Combine(AppContext.BaseDirectory, "painter.ico");
             if (File.Exists(ico)) Icon = BitmapFrame.Create(new Uri(ico));
         }
         catch { }
+#endif
         // don't overflow small screens: at most the work area; the settings scroll, the preview and buttons always stay visible at the bottom
         MaxHeight = SystemParameters.WorkArea.Height - 16;
         var dock = new DockPanel();
@@ -118,6 +125,11 @@ public sealed class ResizeWindow : Window
     {
         var img = new Image { Stretch = Stretch.UniformToFill };
         var b = new Border { Width = 54, Height = 54, CornerRadius = new CornerRadius(10), Background = U.BtnBg, Margin = new Thickness(0, 0, 8, 0), ClipToBounds = true, ToolTip = System.IO.Path.GetFileName(f) };
+#if MAC
+        b.Child = img;
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        Task.Run(() => { var t = PaintNotice.ThumbOf(f, 160); if (t != null) Dispatcher.BeginInvoke(() => img.Source = t); });
+#else
         b.Child = new Border { CornerRadius = new CornerRadius(10), Background = new VisualBrush(img) { Stretch = Stretch.UniformToFill } };
         Task.Run(() =>
         {
@@ -141,6 +153,7 @@ public sealed class ResizeWindow : Window
             }
             catch { }
         });
+#endif
         return b;
     }
 
@@ -336,14 +349,7 @@ public sealed class ResizeWindow : Window
             : Loc.T("resize.hint_overwrite");
     }
 
-    static Brush Checker()
-    {
-        var d = new DrawingGroup();
-        d.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(0, 0, 8, 8))));
-        d.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0xC8, 0xCC, 0xD3)), null, new RectangleGeometry(new Rect(0, 0, 4, 4))));
-        d.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromRgb(0xC8, 0xCC, 0xD3)), null, new RectangleGeometry(new Rect(4, 4, 4, 4))));
-        return new DrawingBrush(d) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 8, 8), ViewportUnits = BrushMappingMode.Absolute };
-    }
+    static Brush Checker() => U.CheckerBrush(8, "#C8CCD3");
 
     /// <summary>Placement icon: how the image (blue) sits inside the dashed box.</summary>
     static FrameworkElement FitIcon(FitMode m)
@@ -508,7 +514,7 @@ public sealed class ResizeWindow : Window
         {
             var folder = new Button { Style = U.S("FlatBtn"), Content = U.IconText("folder", Loc.T("resize.open_folder"), 15), Padding = new Thickness(12, 8, 14, 8), Margin = new Thickness(0, 0, 8, 0) };
             var first = done[0];
-            folder.Click += (s, e) => { try { Process.Start("explorer.exe", $"/select,\"{first}\""); } catch { } };
+            folder.Click += (s, e) => PaintNotice.ShowInFolder(first);
             bottom.Children.Add(folder);
         }
         var again = new Button { Style = U.S("FlatBtn"), Content = Loc.T("resize.again"), Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 8, 0), ToolTip = Loc.T("resize.again_tip") };
@@ -534,8 +540,12 @@ public sealed class ResizeWindow : Window
         if (files.Count == 0) return;
         try
         {
+#if MAC
+            _ = App.Main?.OpenPath(files[0]);
+#else
             var exe = Environment.ProcessPath;
             if (exe != null) Process.Start(new ProcessStartInfo(exe, $"\"{files[0]}\"") { UseShellExecute = false });
+#endif
             Close();
         }
         catch { }

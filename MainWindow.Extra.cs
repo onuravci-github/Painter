@@ -4,7 +4,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using Microsoft.Win32;
 using SkiaSharp;
 
 namespace Painter;
@@ -51,7 +50,7 @@ public partial class MainWindow
 
     bool IsInsidePanel(DependencyObject d)
     {
-        while (d != null) { if (d == SidePanel || d == ColorArea) return true; d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d); }
+        while (d != null) { if (d == SidePanel || d == ColorArea) return true; d = U.ParentOf(d); }
         return false;
     }
 
@@ -59,12 +58,12 @@ public partial class MainWindow
     {
         if (textBox == null) return;
         double scale = textLayer?.Scale ?? 1;
-        textBox.FontFamily = new FontFamily(Settings.Font);
+        textBox.FontFamily = new FontFamily(TextRender.Local(Settings.Font));
         textBox.FontSize = Math.Max(4, Settings.FontSize * scale * View.DipPerDoc);
         textBox.FontWeight = Settings.Bold ? FontWeights.Bold : FontWeights.Normal;
         textBox.FontStyle = Settings.Italic ? FontStyles.Italic : FontStyles.Normal;
         textBox.TextAlignment = Settings.Align == 1 ? TextAlignment.Center : Settings.Align == 2 ? TextAlignment.Right : TextAlignment.Left;
-        textBox.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(Color.Red, Color.Green, Color.Blue));
+        textBox.Foreground = new SolidColorBrush(WColor.FromRgb(Color.Red, Color.Green, Color.Blue));
         textBox.CaretBrush = textBox.Foreground;
     }
 
@@ -181,11 +180,11 @@ public partial class MainWindow
         BuildOptions();
     }
 
-    public void PickCollagePhotos(int startCell)
+    public async void PickCollagePhotos(int startCell)
     {
-        var dlg = new OpenFileDialog { Filter = ImageFilter, Multiselect = true };
-        if (dlg.ShowDialog(this) != true) return;
-        FillCollage(dlg.FileNames, startCell);
+        var picked = await FilePick.Open(this, ImageFilter, true);
+        if (picked.Length == 0) return;
+        FillCollage(picked, startCell);
     }
 
     void FillCollage(IEnumerable<string> files, int startCell)
@@ -202,7 +201,7 @@ public partial class MainWindow
                 offered++;
                 if (bmps.Count >= room) continue; // no free cell: do not even load it
                 SKBitmap b = null;
-                try { b = FileIO.IsProject(f) ? Render.Flatten(FileIO.LoadProject(f)) : Pix.Load(f); } catch { }
+                try { b = FileIO.IsProject(f) ? Painter.Render.Flatten(FileIO.LoadProject(f)) : Pix.Load(f); } catch { }
                 // photos are kept at a size that is enough for the collage, not at full camera resolution
                 if (b != null) bmps.Add(CollageOps.FitSource(b, Doc.W, Doc.H));
             }

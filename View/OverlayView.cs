@@ -6,7 +6,7 @@ using SkiaSharp;
 namespace Painter;
 
 /// <summary>Vector drawing over the canvas: selection marching ants and tool handles.</summary>
-public sealed class OverlayView : FrameworkElement
+public sealed class OverlayView : DrawnElement
 {
     public CanvasView V;
     double dash;
@@ -89,7 +89,11 @@ public sealed class OverlayView : FrameworkElement
         else dc.DrawRoundedRectangle(Brushes.White, AccentPen, new Rect(c.X - s / 2, c.Y - s / 2, s, s), 2, 2);
     }
 
+#if MAC
+    static readonly Typeface Tf = new(FontFamily.Default, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+#else
     static readonly Typeface Tf = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+#endif
 
     public static void Pill(DrawingContext dc, Visual v, string text, Point center)
     {

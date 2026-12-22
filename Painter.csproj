@@ -40,9 +40,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="App\**;Dist\**;deps\**;Installer\**" />
-    <None Remove="App\**;Dist\**;deps\**;Installer\**" />
-    <Page Remove="App\**;Dist\**;deps\**;Installer\**" />
+    <!-- Mac\ is the macOS version (its own project; it compiles these files too) -->
+    <Compile Remove="App\**;Dist\**;deps\**;Installer\**;Mac\**" />
+    <None Remove="App\**;Dist\**;deps\**;Installer\**;Mac\**" />
+    <Page Remove="App\**;Dist\**;deps\**;Installer\**;Mac\**" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Tests') And '$(NoTests)'!='true'">
+    <!-- the same sample documents on both systems, to compare how they are drawn -->
+    <Compile Include="Mac\SampleDocs.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -64,8 +64,8 @@ public sealed class MoveTool : Tool
     Point RotDip(Fr f)
     {
         var top = HDip(f, 1); var c = CDip(f);
-        var dir = top - c;
-        if (dir.Length < 1) dir = new Vector(0, -1); else dir.Normalize();
+        Vector dir = top - c;
+        if (dir.Length < 1) dir = new Vector(0, -1); else dir /= dir.Length;
         return top + dir * 30;
     }
 

@@ -37,9 +37,8 @@ public sealed class ColorPopup
         svCanvas.Children.Add(sv); svCanvas.Children.Add(svMark);
         sv.Clip = new RectangleGeometry(new Rect(0, 0, SW, SH), 8, 8);
 
-        var gs = new GradientStopCollection();
-        for (int i = 0; i <= 6; i++) gs.Add(new GradientStop(FromHsv(i * 60, 1, 1), i / 6.0));
-        hue = new Border { Height = 14, CornerRadius = new CornerRadius(7), Background = new LinearGradientBrush(gs, 0), Cursor = Cursors.Hand, Margin = new Thickness(0, 12, 0, 0) };
+        var hues = Enumerable.Range(0, 7).Select(i => FromHsv(i * 60, 1, 1)).ToArray();
+        hue = new Border { Height = 14, CornerRadius = new CornerRadius(7), Background = U.Grad(hues, 0), Cursor = Cursors.Hand, Margin = new Thickness(0, 12, 0, 0) };
         hueMark = new Border { Width = 8, Height = 18, CornerRadius = new CornerRadius(4), Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(0xB9, 0xBF, 0xCA)), BorderThickness = new Thickness(1), IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, -2, 0, -2) };
         var hueGrid = new Grid { Width = SW };
         hueGrid.Children.Add(hue);
@@ -48,7 +47,7 @@ public sealed class ColorPopup
         hueGrid.Children.Add(markHost);
 
         preview = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(8), BorderBrush = U.Line, BorderThickness = new Thickness(1) };
-        hex = new TextBox { Width = 110, Margin = new Thickness(10, 0, 0, 0), FontFamily = new FontFamily("Consolas"), FontSize = 13.5 };
+        hex = new TextBox { Width = 110, Margin = new Thickness(10, 0, 0, 0), FontFamily = new FontFamily("Consolas, Menlo"), FontSize = 13.5 };
         hex.TextChanged += (o, e) =>
         {
             if (updating) return;

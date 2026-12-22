@@ -21,13 +21,26 @@ public partial class MainWindow
 
     void InitUpdates()
     {
+#if MAC
+        installed = MacUpdate.Installed();
+#else
         installed = UpdateCheck.FindInstalled(AppContext.BaseDirectory);
+#endif
 #if LOCAL_TESTS
         // tests point the check at a local fake GitHub server
         var api = Environment.GetEnvironmentVariable("CREAPS_GITHUB_API");
         if (!string.IsNullOrEmpty(api)) { UpdateCheck.ApiBase = api; UpdateCheck.DownloadBase = api; }
 #endif
         if (installed == null || TestMode) return;
+#if MAC
+        if (MacUpdate.TakeFailed() is var (missed, why))
+        {
+            // not offered by itself again: it would only fail the same way
+            LogUpdate("update to " + missed + " did not arrive: " + why);
+            Settings.SkippedVersion = missed; Settings.Save();
+            _ = OfferUpdatePage("mac.update.failed", why);
+        }
+#endif
         if (!UpdateCheck.ShouldCheckAutomatically(Settings.LastUpdateCheckUtc, Settings.CheckForUpdatesAutomatically)) return;
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         t.Tick += async (s, e) => { t.Stop(); await CheckForUpdates(false); };
@@ -37,13 +50,20 @@ public partial class MainWindow
     /// <summary>manual = the "Check for updates" button: always checks and always answers.</summary>
     public async Task CheckForUpdates(bool manual)
     {
+#if MAC
+        if (installed == null && manual) { Toast(Loc.T("mac.update.move"), seconds: 6); return; }
+#endif
         if (installed == null || updateChecking) return;
         updateChecking = true;
         UpdateInfo info;
         try
         {
             if (manual) Busy(Loc.T("update.checking"));
+#if MAC
+            info = await Task.Run(() => MacUpdate.CheckLatest(installed));
+#else
             info = await Task.Run(() => UpdateCheck.CheckLatest(installed));
+#endif
         }
         catch (Exception ex) { info = new UpdateInfo { Status = UpdateStatus.Failed, Message = ex.Message }; }
         finally { if (manual) Busy(null); updateChecking = false; }
@@ -83,7 +103,7 @@ public partial class MainWindow
             }
         };
         var n = PaintNotice.Show(d, force: manual);
-#if LOCAL_TESTS
+#if LOCAL_TESTS && !MAC
         // end-to-end test: PAINTER_UPDATE_TEST=<folder> saves the notice at 100% / 150%, makes the document dirty
         // (so --quit must write the recovery file) and presses "Update"
         if (n != null && Environment.GetEnvironmentVariable("PAINTER_UPDATE_TEST") is string dir && dir.Length > 0)
@@ -105,11 +125,36 @@ public partial class MainWindow
         return n;
     }
 
+#if MAC
+    /// <summary>Downloads with the "working" sign, then closes like the Windows updater does: unsaved work goes to the recovery file.</summary>
+    async void StartUpdate(UpdateInfo info)
+    {
+        if (updateChecking) return;
+        if (Resizing) { Toast(Loc.T("mac.update.resizing"), seconds: 5); return; }
+        if (!MacUpdate.CanReplace(installed)) { await OfferUpdatePage("mac.update.norights", null); return; }
+        updateChecking = true;
+        LogUpdate("update to " + info.Version);
+        Busy(Loc.F("mac.update.installing", info.Version));
+        var why = await MacUpdate.Install(installed, info);
+        while (Resizing) await Task.Delay(300); // started meanwhile: finish the pictures first (the swap waits up to 10 minutes)
+        Busy(null); updateChecking = false;
+        if (why == null) { QuitForInstaller(); return; }
+        LogUpdate("update failed: " + why);
+        await OfferUpdatePage("mac.update.failed", why);
+    }
+
+    async Task OfferUpdatePage(string text, string why)
+    {
+        while (ModalOpen) await Task.Delay(500);
+        if (await Ask(Loc.T("mac.update.failed_title"), Loc.T(text) + (string.IsNullOrEmpty(why) ? "" : "\n\n" + why), Loc.T("mac.update.page"), Loc.T("update.later")) == 0) MacNative.Open(MacUpdate.Page);
+    }
+#else
     void StartUpdate(UpdateInfo info)
     {
         LogUpdate("update to " + info.Version);
         if (!UpdateCheck.LaunchUpdate(installed, info.Version, true)) Toast(Loc.T("update.failed"), seconds: 5);
     }
+#endif
 
     /// <summary>Release notes as plain lines: no markdown headings, emphasis or link syntax.</summary>
     static string CleanNotes(string md)

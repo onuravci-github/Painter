@@ -1,0 +1,156 @@
+<!-- The same window as ..\MainWindow.xaml (Windows); keep the two in step. -->
+<w:Window x:Class="Painter.MainWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:w="clr-namespace:System.Windows"
+        xmlns:local="clr-namespace:Painter"
+        Title="Painter" Width="1440" Height="900" MinWidth="1100" MinHeight="620"
+        Background="{DynamicResource C.Area}" FontSize="13" Foreground="{DynamicResource C.Ink}" DragDrop.AllowDrop="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="58"/>
+            <RowDefinition/>
+            <RowDefinition Height="30"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition/>
+            <ColumnDefinition Width="292"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- top bar: Menu | categories | paste, undo, redo -->
+        <local:ScaleBorder x:Name="TopBarBorder" Background="{DynamicResource C.Top}" ZIndex="2">
+            <local:ScaleBorder.Effect>
+                <DropShadowDirectionEffect BlurRadius="10" ShadowDepth="1" Direction="270" Opacity="0.25"/>
+            </local:ScaleBorder.Effect>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="TopLeft" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                <StackPanel x:Name="Tools" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"/>
+                <StackPanel x:Name="TopRight" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+            </Grid>
+        </local:ScaleBorder>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+
+            <!-- draw tools: a vertical strip on the left of the canvas (brushes, eraser, fill, eyedropper) -->
+            <local:ScaleBorder x:Name="DrawStrip" Background="{DynamicResource C.Panel}" BorderBrush="{DynamicResource C.Line}" BorderThickness="0,0,1,0" ZIndex="1">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <StackPanel x:Name="DrawRow" Margin="8,10,4,6"/>
+                </ScrollViewer>
+            </local:ScaleBorder>
+
+            <!-- canvas -->
+            <Grid x:Name="CanvasHost" Grid.Column="1" ClipToBounds="True" Background="{DynamicResource C.Area}">
+                <local:CanvasView x:Name="View"/>
+                <local:OverlayView x:Name="Over"/>
+                <Canvas x:Name="FloatLayer"/>
+
+                <!-- built-in selection bar (top left): move, selection types, magic select; the active draw tool's options (size, opacity, tolerance) -->
+                <local:ScaleBorder x:Name="SelBar" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,12,0,0"
+                        CornerRadius="12" Padding="5,4" BorderThickness="1" BorderBrush="{DynamicResource C.Line}">
+                    <WrapPanel x:Name="SelRow" Orientation="Horizontal"/>
+                </local:ScaleBorder>
+
+                <!-- selection / layer actions: a separate bar floating just below the selected area -->
+                <local:ScaleBorder x:Name="SelActBar" HorizontalAlignment="Left" VerticalAlignment="Top" IsVisible="False"
+                        CornerRadius="12" Padding="5,4" BorderThickness="1" BorderBrush="{DynamicResource C.Line}" Background="{DynamicResource C.Card}">
+                    <local:ScaleBorder.Effect>
+                        <DropShadowDirectionEffect BlurRadius="14" ShadowDepth="2" Opacity="0.22"/>
+                    </local:ScaleBorder.Effect>
+                    <StackPanel x:Name="SelActRow" Orientation="Horizontal"/>
+                </local:ScaleBorder>
+
+                <!-- floating, semi-transparent layer list -->
+                <local:ScaleBorder x:Name="LayersCard" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,12,12" Width="268"
+                        CornerRadius="14" Padding="8" BorderThickness="1" BorderBrush="{DynamicResource C.Line}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="4,0,0,6">
+                            <StackPanel x:Name="LayerHeadBtns" Orientation="Horizontal" DockPanel.Dock="Right"/>
+                            <StackPanel Orientation="Horizontal">
+                                <ContentControl x:Name="LayerHeadIcon" VerticalAlignment="Center" ToolTip.Tip="{local:T main.layers}" Foreground="{DynamicResource C.Sub}" Focusable="False"/>
+                                <ToggleButton x:Name="TransToggle" Classes="Chip" Margin="4,0,2,0" Padding="6,3" ToolTip.Tip="{local:T main.transparent_tip}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Rectangle Fill="White" Stroke="#99A0AA" StrokeThickness="0.8"/>
+                                            <Rectangle Fill="#B9BEC7" Width="6" Height="6" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                                            <Rectangle Fill="#B9BEC7" Width="6" Height="6" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+                                        </Grid>
+                                        <TextBlock Text="{local:T main.transparent}" FontSize="12" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </ToggleButton>
+                            </StackPanel>
+                        </DockPanel>
+                        <ScrollViewer x:Name="LayerScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="LayerList" DragDrop.AllowDrop="True"/>
+                        </ScrollViewer>
+                    </Grid>
+                </local:ScaleBorder>
+
+                <local:ScaleBorder x:Name="Bar3D" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="14" Background="{DynamicResource C.Card}" CornerRadius="18" Padding="12,4,4,4" BorderBrush="{DynamicResource C.Line}" BorderThickness="1" IsVisible="False">
+                    <StackPanel x:Name="Bar3DRow" Orientation="Horizontal"/>
+                </local:ScaleBorder>
+                <local:ScaleBorder x:Name="BusyBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,0" Background="{DynamicResource C.Card}" BorderBrush="{DynamicResource C.Line}" BorderThickness="1" CornerRadius="18" Padding="14,8" IsVisible="False">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="BusyDot" Width="10" Height="10" Fill="{DynamicResource C.Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="BusyText" FontSize="13" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </local:ScaleBorder>
+                <!-- in-app notice: themed card, brush-stroke mark, optional thumbnail, optional action -->
+                <local:ScaleBorder x:Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,0" Background="{DynamicResource C.Card}"
+                        BorderBrush="{DynamicResource C.Line}" BorderThickness="1" CornerRadius="14" Padding="8,7,8,7" IsVisible="False">
+                    <local:ScaleBorder.Effect>
+                        <DropShadowDirectionEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.28"/>
+                    </local:ScaleBorder.Effect>
+                    <StackPanel Orientation="Horizontal">
+                        <Path x:Name="ToastMark" Width="7" Height="26" Stretch="Fill" VerticalAlignment="Center" Margin="2,0,10,0"
+                              Data="M5,1 C8,1 9,4 9,8 L9.5,30 C9.5,36 8,40 5,40 C2,40 0.5,36 0.5,30 L1,8 C1,4 2,1 5,1 Z"/>
+                        <Rectangle x:Name="ToastThumb" Width="34" Height="34" RadiusX="7" RadiusY="7" Margin="0,0,10,0" VerticalAlignment="Center"
+                                   Stroke="{DynamicResource C.Line}" StrokeThickness="1" IsVisible="False"/>
+                        <TextBlock x:Name="ToastText" Foreground="{DynamicResource C.Ink}" FontSize="13" VerticalAlignment="Center" MaxWidth="520" TextWrapping="Wrap" Margin="0,0,6,0"/>
+                        <Button x:Name="ToastAction" Classes="PrimaryBtn" Margin="8,0,0,0" Padding="11,5" FontSize="12.5" IsVisible="False"/>
+                    </StackPanel>
+                </local:ScaleBorder>
+            </Grid>
+
+        </Grid>
+
+            <!-- right panel: from the top of the window to the bottom -->
+            <local:ScaleBorder x:Name="SideBorder" Grid.Column="1" Grid.RowSpan="3" Background="{DynamicResource C.Panel}" BorderBrush="{DynamicResource C.Line}" BorderThickness="1,0,0,0" ZIndex="3">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="PanelTitle" FontSize="20" Foreground="{DynamicResource C.Accent}" Margin="16,18,16,10"/>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="SidePanel" Margin="16,2,12,12"/>
+                    </ScrollViewer>
+                    <StackPanel x:Name="ColorArea" Grid.Row="2" Margin="16,8,16,14"/>
+                </Grid>
+            </local:ScaleBorder>
+
+        <!-- status bar -->
+        <local:ScaleBorder x:Name="StatusBorder" Grid.Row="2" Background="{DynamicResource C.Sub2}" BorderBrush="{DynamicResource C.Line}" BorderThickness="0,1,0,0">
+            <DockPanel Margin="12,0,8,0">
+                <StackPanel x:Name="ZoomRow" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
+                <TextBlock x:Name="SizeText" FontSize="12" Foreground="{DynamicResource C.Sub}" VerticalAlignment="Center"/>
+            </DockPanel>
+        </local:ScaleBorder>
+
+        <local:ScaleGrid x:Name="FilePage" Grid.RowSpan="3" Grid.ColumnSpan="2" ZIndex="10" Background="{DynamicResource C.Panel}" IsVisible="False"/>
+        <local:ScaleGrid x:Name="ModalHost" Grid.RowSpan="3" Grid.ColumnSpan="2" ZIndex="11" Background="#8010131A" IsVisible="False"/>
+    </Grid>
+</w:Window>

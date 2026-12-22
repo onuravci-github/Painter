@@ -4,7 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using SkiaSharp;
 
 namespace Painter;
@@ -19,9 +18,9 @@ public partial class MainWindow
 
     public async void OpenDialog()
     {
-        var dlg = new OpenFileDialog { Filter = OpenFilter, Multiselect = false };
-        if (dlg.ShowDialog(this) != true) return;
-        await OpenPath(dlg.FileName);
+        var picked = await FilePick.Open(this, OpenFilter, false);
+        if (picked.Length == 0) return;
+        await OpenPath(picked[0]);
     }
 
     public async Task<bool> OpenPath(string path)
@@ -63,7 +62,7 @@ public partial class MainWindow
     // Quick save always picks a new name, and saving over an opened picture asks once.
 
     /// <summary>Before saving, drop the floating (moved) piece into place (otherwise it stays a separate layer in the file).</summary>
-    void PlaceFloat() { if (FloatOps.Commit(Doc)) View.InvalidateAll(); }
+    void PlaceFloat() { CommitText(); if (FloatOps.Commit(Doc)) View.InvalidateAll(); }
 
     /// <summary>Tests: stands in for the save dialog. (initial folder, suggested name, extension without dot) → chosen path, or null = cancelled.</summary>
     public Func<string, string, string, string> SaveDialogHook;
@@ -73,13 +72,13 @@ public partial class MainWindow
     string replaceConfirmed;
 
     /// <summary>The save dialog (or the test hook). Returns the chosen path or null. The dialog itself asks before replacing a file.</summary>
-    string PickSavePath(string initialDir, string name, string filter, int filterIndex, string ext)
+    async Task<string> PickSavePath(string initialDir, string name, string filter, int filterIndex, string ext)
     {
         SaveDialogCount++;
         if (SaveDialogHook != null) return SaveDialogHook(initialDir, name, ext);
-        var dlg = new SaveFileDialog { Filter = filter, FilterIndex = filterIndex, FileName = name, AddExtension = true, DefaultExt = ext, OverwritePrompt = true };
-        if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) dlg.InitialDirectory = initialDir;
-        return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+        var asked = Doc;
+        var path = await FilePick.Save(this, initialDir, name, filter, filterIndex, ext);
+        return Doc == asked ? path : null; // the name was chosen for the picture that was open then, never for another one
     }
 
     static readonly string[] ExportExts = { ".png", ".jpg", ".webp", ".bmp" };
@@ -133,7 +132,7 @@ public partial class MainWindow
             int r = await Ask(Loc.T("file.replace_title"), Loc.F("file.replace_msg", System.IO.Path.GetFileName(Doc.FilePath), System.IO.Path.GetDirectoryName(Doc.FilePath)),
                 Loc.T("file.replace"), Loc.T("file.save_copy"), Loc.T("common.cancel"));
             if (r == 2) return false;
-            if (r == 1) return SaveImageDialog(System.IO.Path.GetExtension(Doc.FilePath));
+            if (r == 1) return await SaveImageDialog(System.IO.Path.GetExtension(Doc.FilePath));
             replaceConfirmed = Doc.FilePath;
         }
         return ExportTo(Doc.FilePath, true);
@@ -151,7 +150,7 @@ public partial class MainWindow
             if (Doc.Layers.Count > 1) index = 1;
         }
         string dir = Doc.FilePath != null ? System.IO.Path.GetDirectoryName(Doc.FilePath) : ProjectsDir;
-        var path = PickSavePath(dir, ProjectName,
+        var path = await PickSavePath(dir, ProjectName,
             Loc.T("file.filter_project_layers") + " (*.painter)|*.painter|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|WebP (*.webp)|*.webp",
             index, new[] { "painter", "png", "jpg", "webp" }[index - 1]);
         if (path == null) return false;
@@ -202,21 +201,23 @@ public partial class MainWindow
     }
 
     /// <summary>Save PNG… / Save JPG… / Other format…: the save dialog with a name and folder (it asks before replacing a file).</summary>
-    public bool SaveImageDialog(string ext = null)
+    public async Task<bool> SaveImageDialog(string ext = null)
     {
+        PlaceFloat();
         ext = ext == null ? LastExportExt : NormExt(ext);
-        var path = PickSavePath(ExportDir, SafeName(ProjectName), ExportFilter, Array.IndexOf(ExportExts, ext) + 1, ext.TrimStart('.'));
+        var path = await PickSavePath(ExportDir, SafeName(ProjectName), ExportFilter, Array.IndexOf(ExportExts, ext) + 1, ext.TrimStart('.'));
         if (path == null) return false;
         if (!ExportTo(path, false)) return false;
         RememberExport(path);
         return true;
     }
 
-    public void ExportDialog() => SaveImageDialog(null);
+    public void ExportDialog() => _ = SaveImageDialog(null);
 
     /// <summary>Quick save: no questions, into the last used folder, always under a new name ("Name (2).png") — never replaces a file.</summary>
     public string QuickSave(string ext = null)
     {
+        PlaceFloat();
         ext = ext == null ? LastExportExt : NormExt(ext);
         string path;
         try
@@ -231,11 +232,11 @@ public partial class MainWindow
         return path;
     }
 
-    void ExportLayer(Layer L)
+    async void ExportLayer(Layer L)
     {
         var cb = L.ContentBounds();
         if (cb.IsEmpty) { Toast(Loc.T("file.layer_empty")); return; }
-        var path = PickSavePath(ExportDir, SafeName(L.Name), "PNG (*.png)|*.png", 1, "png");
+        var path = await PickSavePath(ExportDir, SafeName(L.Name), "PNG (*.png)|*.png", 1, "png");
         if (path == null) return;
         try
         {
@@ -249,11 +250,11 @@ public partial class MainWindow
 
     // ===================== add as layer / drag-and-drop / clipboard =====================
 
-    void AddImageDialog()
+    async void AddImageDialog()
     {
-        var dlg = new OpenFileDialog { Filter = ImageFilter, Multiselect = true };
-        if (dlg.ShowDialog(this) != true) return;
-        AddFilesAsLayers(dlg.FileNames, null);
+        var picked = await FilePick.Open(this, ImageFilter, true);
+        if (picked.Length == 0) return;
+        AddFilesAsLayers(picked, null);
     }
 
     void AddFilesAsLayers(IEnumerable<string> files, SKPoint? at)
@@ -266,7 +267,7 @@ public partial class MainWindow
             foreach (var f in list)
             {
                 SKBitmap b = null;
-                try { b = FileIO.IsProject(f) ? Render.Flatten(FileIO.LoadProject(f)) : Pix.Load(f); } catch { }
+                try { b = FileIO.IsProject(f) ? Painter.Render.Flatten(FileIO.LoadProject(f)) : Pix.Load(f); } catch { }
                 if (b == null) continue;
                 var c = at ?? new SKPoint(Doc.W / 2f, Doc.H / 2f);
                 if (list.Count > 1) c = new SKPoint(c.X + n * Doc.W * 0.04f, c.Y + n * Doc.H * 0.04f);
@@ -319,9 +320,9 @@ public partial class MainWindow
         DocOps.Deselect(Doc);
     }
 
-    void Paste()
+    async void Paste()
     {
-        var items = FileIO.FromClipboard();
+        var items = await FileIO.FromClipboardAsync();
         if (items.Count == 0) { Toast(Loc.T("file.clipboard_empty")); return; }
         if (Doc.Pristine && items.Count == 1)
         {
@@ -356,8 +357,12 @@ public partial class MainWindow
 
     TranslateTransform FilePageShift()
     {
+#if MAC
+        return FilePage.Shift;
+#else
         if (FilePage.RenderTransform is not TranslateTransform t || t.IsFrozen) FilePage.RenderTransform = t = new TranslateTransform();
         return t;
+#endif
     }
 
     public void ShowFilePage()
@@ -445,7 +450,7 @@ public partial class MainWindow
         {
             await Task.Yield();
             try { Directory.CreateDirectory(ProjectsDir); } catch { }
-            var path = PickSavePath(ProjectsDir, SafeName(ProjectName), Loc.T("file.filter_project_layers") + " (*.painter)|*.painter", 1, FileIO.ProjectExt.TrimStart('.'));
+            var path = await PickSavePath(ProjectsDir, SafeName(ProjectName), Loc.T("file.filter_project_layers") + " (*.painter)|*.painter", 1, FileIO.ProjectExt.TrimStart('.'));
             if (path == null) return false;
             if (!FileIO.IsProject(path)) path += FileIO.ProjectExt;
             ok = SaveProjectTo(path);
@@ -493,7 +498,7 @@ public partial class MainWindow
         BitmapSource Pv(SKColor? bg)
         {
             float sc = (float)Math.Min(1.0, Math.Max(iw, ih) * 2 / Math.Max(Doc.W, Doc.H));
-            using var b = Render.Flatten(Doc, bg, null, sc);
+            using var b = Painter.Render.Flatten(Doc, bg, null, sc);
             return Pix.ToBitmapSource(b);
         }
         BitmapSource png = null, jpg = null;
@@ -501,7 +506,7 @@ public partial class MainWindow
         var img = new Image { Stretch = Stretch.Fill, Source = png };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         var frame = new Border { Width = iw, Height = ih, Background = Doc.Transparent ? Checker() : Brushes.White, Child = img, ClipToBounds = true,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.22 } };
+            Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.22 } };
         var info = new TextBlock { Foreground = U.Sub, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
         void Info(string kind) => info.Text = $"{Doc.W} × {Doc.H} px  ·  {kind}";
         Info(Doc.Transparent ? Loc.T("file.bg_transparent") : Loc.T("file.bg_paper"));
@@ -533,7 +538,7 @@ public partial class MainWindow
         // pictures: Save PNG… / Save JPG… ask for a name and folder; Quick save never asks and never replaces a file
         foreach (var (txt, ext, tip) in new[] { (Loc.T("file.save_png_dlg"), ".png", Loc.T("file.save_png_dlg_tip")), (Loc.T("file.save_jpg_dlg"), ".jpg", Loc.T("file.save_jpg_dlg_tip")) })
         {
-            var b = U.Btn(txt, "image", () => SaveImageDialog(ext), false, tip);
+            var b = U.Btn(txt, "image", () => { _ = SaveImageDialog(ext); }, false, tip);
             b.Padding = new Thickness(14, 8, 16, 8); b.Margin = new Thickness(0, 0, 10, 10);
             b.MouseEnter += (s2, e2) => previewHover?.Invoke(ext);
             b.MouseLeave += (s2, e2) => previewHover?.Invoke(null);
@@ -558,7 +563,7 @@ public partial class MainWindow
         var outer = new Grid();
         outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(58) });
         outer.RowDefinitions.Add(new RowDefinition());
-        var topStrip = new Border { Background = Theme.Current.B("Top") };
+        var topStrip = new Border { Background = Painter.Theme.Current.B("Top") };
         var menuBack = new System.Windows.Controls.Primitives.ToggleButton { Style = U.S("CatBtn"), Width = 74, IsChecked = true, Content = IconLabel("menu", Loc.T("file.menu")), ToolTip = Loc.T("file.back_tip"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 0, 0, 0) };
         menuBack.Click += (s, e) => HideFilePage();
         topStrip.Child = menuBack;
@@ -577,7 +582,7 @@ public partial class MainWindow
         nav.Children.Add(back);
         // app logo + name
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 18, 0, 14) };
-        var logo = new System.Windows.Controls.Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/docs/painter-icon.png")), Width = 44, Height = 44, VerticalAlignment = VerticalAlignment.Center };
+        var logo = new Image { Source = U.AppPicture(), Width = 44, Height = 44, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
         brand.Children.Add(logo);
         brand.Children.Add(new TextBlock { Text = "Painter", Foreground = U.Ink, FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center });
@@ -585,7 +590,7 @@ public partial class MainWindow
         Button Nav(string icon, string text, string key, Action a, string tip = null)
         {
             var g = new DockPanel { Width = 196 };
-            var k = new TextBlock { Text = key, Foreground = U.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+            var k = new TextBlock { Text = Loc.Keys(key), Foreground = U.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(k, Dock.Right);
             g.Children.Add(k);
             g.Children.Add(U.IconText(icon, text, 19));
@@ -598,11 +603,14 @@ public partial class MainWindow
         Nav("folder", Loc.T("file.open"), "Ctrl+O", OpenDialog);
         Nav("save", Loc.T("file.save_project"), "Ctrl+S", () => { _ = SaveProject(); }, Loc.T("file.save_project_tip"));
         Nav("file", Loc.T("file.save_as"), "Ctrl+Shift+S", () => { HideFilePage(); _ = SaveAs(); });
-        Nav("image", Loc.T("file.save_png_dlg"), "", () => SaveImageDialog(".png"), Loc.T("file.save_png_dlg_tip"));
-        Nav("image", Loc.T("file.save_jpg_dlg"), "", () => SaveImageDialog(".jpg"), Loc.T("file.save_jpg_dlg_tip"));
+        Nav("image", Loc.T("file.save_png_dlg"), "", () => { _ = SaveImageDialog(".png"); }, Loc.T("file.save_png_dlg_tip"));
+        Nav("image", Loc.T("file.save_jpg_dlg"), "", () => { _ = SaveImageDialog(".jpg"); }, Loc.T("file.save_jpg_dlg_tip"));
         Nav("export", Loc.T("file.quick_save"), "Ctrl+E", () => QuickSave(), QuickSaveTip);
         Nav("export", Loc.T("file.other_format"), "Ctrl+Shift+E", () => { HideFilePage(); ExportDialog(); });
-        Nav("folder", Loc.T("file.projects_folder_nav"), "", () => { Directory.CreateDirectory(ProjectsDir); System.Diagnostics.Process.Start("explorer.exe", ProjectsDir); });
+        Nav("folder", Loc.T("file.projects_folder_nav"), "", () => { Directory.CreateDirectory(ProjectsDir); FilePick.OpenFolder(ProjectsDir); });
+#if MAC
+        Nav("scale", Loc.T("mac.resize"), "", ResizePictures, Loc.T("mac.resize_tip"));
+#endif
         Nav("paste", Loc.T("file.paste_as_new"), "", () => { HideFilePage(); PasteAsNew(); }, Loc.T("file.paste_as_new_tip"));
         left.Child = nav;
         root.Children.Add(left);
@@ -688,7 +696,7 @@ public partial class MainWindow
         {
             Background = U.Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(24, 22, 22, 18), Child = sp, MaxWidth = 900,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
+            Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
         };
         ModalHost.Children.Add(dlg);
         ModalHost.Visibility = Visibility.Visible;
@@ -700,7 +708,7 @@ public partial class MainWindow
         double max = 46, r = w / (double)h;
         double bw = r >= 1 ? max : max * r, bh = r >= 1 ? max / r : max;
         var sp = new StackPanel { Width = 118 };
-        sp.Children.Add(new Border { Height = 52, Child = new Border { Width = bw, Height = bh, CornerRadius = new CornerRadius(3), BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xA9, 0xB0, 0xBC)), BorderThickness = new Thickness(1.5), Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } });
+        sp.Children.Add(new Border { Height = 52, Child = new Border { Width = bw, Height = bh, CornerRadius = new CornerRadius(3), BorderBrush = new SolidColorBrush(WColor.FromRgb(0xA9, 0xB0, 0xBC)), BorderThickness = new Thickness(1.5), Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } });
         sp.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) });
         sp.Children.Add(new TextBlock { Text = $"{w} × {h}", FontSize = 11.5, Foreground = U.Sub, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) });
         var b = new Button { Style = U.S("FlatBtn"), Content = sp, Padding = new Thickness(6, 14, 6, 12), Margin = new Thickness(0, 0, 10, 10), Background = U.Card };
@@ -747,7 +755,7 @@ public partial class MainWindow
 
     async void PasteAsNew()
     {
-        var items = FileIO.FromClipboard();
+        var items = await FileIO.FromClipboardAsync();
         if (items.Count == 0) { Toast(Loc.T("file.clipboard_empty")); return; }
         if (!await ConfirmDiscard()) return;
         var (b0, _) = items[0];

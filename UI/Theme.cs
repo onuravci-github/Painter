@@ -81,9 +81,7 @@ public sealed class Theme
             b.Freeze();
             res["C." + k] = b;
         }
-        var g = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(t.C["Accent"]), (Color)ColorConverter.ConvertFromString(t.C.GetValueOrDefault("Accent2", t.C["Accent"])), 35);
-        g.Freeze();
-        res["C.AccentGrad"] = g;
+        res["C.AccentGrad"] = U.Grad((Color)ColorConverter.ConvertFromString(t.C["Accent"]), (Color)ColorConverter.ConvertFromString(t.C.GetValueOrDefault("Accent2", t.C["Accent"])), 35);
         Changed?.Invoke();
     }
 

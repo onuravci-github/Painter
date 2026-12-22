@@ -1,0 +1,64 @@
+# Builds the Mac version on a real Mac, tests it there and keeps the packages. Started by hand (or by pushing the mac branch).
+name: Mac
+on:
+  workflow_dispatch:
+    inputs:
+      ai:
+        description: "Also test the AI tools (downloads the models, about 350 MB, from their pinned addresses)"
+        type: boolean
+        default: false
+  push:
+    branches: [mac]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build Mac/Painter.Mac.csproj -c Release -p:SelfTest=true -warnaserror -o test-app -nologo
+      - name: Files, formats, texts, updates, batch resize
+        run: CREAPS_DATA_DIR=$RUNNER_TEMP/d1 PAINTER_LANG=en ./test-app/Painter --enginetest=$RUNNER_TEMP/engine
+      - name: Documents made by the Windows version look the same here
+        if: always()
+        run: CREAPS_DATA_DIR=$RUNNER_TEMP/d2 ./test-app/Painter --compare=$PWD/Mac/samples
+      - name: Mouse, keyboard and pictures of every screen (Turkish)
+        if: always()
+        run: CREAPS_DATA_DIR=$RUNNER_TEMP/d3 PAINTER_LANG=tr ./test-app/Painter --uitest=$RUNNER_TEMP/shots/tr
+      - name: Mouse, keyboard and pictures of every screen (English)
+        if: always()
+        run: CREAPS_DATA_DIR=$RUNNER_TEMP/d4 PAINTER_LANG=en ./test-app/Painter --uitest=$RUNNER_TEMP/shots/en
+      - name: AI tools on CoreML
+        if: ${{ inputs.ai }}
+        run: |
+          export CREAPS_DATA_DIR=$RUNNER_TEMP/d5 PAINTER_LANG=en
+          ./test-app/Painter --getmodels=$RUNNER_TEMP/shots/ai
+          ./test-app/Painter --aitest=$RUNNER_TEMP/shots/ai
+          PAINTER_AI_DEVICE=cpu ./test-app/Painter --aitest=$RUNNER_TEMP/shots/ai-cpu
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: "${{ runner.temp }}/shots" }
+  package:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: bash Mac/package.sh "$RUNNER_TEMP/out"
+      - name: The packed app opens and stays open
+        run: |
+          mkdir -p ~/Applications "$RUNNER_TEMP/x" && ditto -x -k "$RUNNER_TEMP"/out/Painter-*-arm64.zip ~/Applications
+          open -a ~/Applications/Painter.app Mac/samples/objects.painter && sleep 25
+          pid=$(ps -axo pid=,comm= | awk 'index($0, "Painter.app/Contents/MacOS/Painter") {print $1; exit}'); test -n "$pid"
+          screencapture -x "$RUNNER_TEMP/x/desktop.png" || true
+          cat ~/Library/Application\ Support/Creaps/Painter/error.log 2>/dev/null || echo "no errors logged"
+          ps -o rss=,command= -p $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: desktop, path: "${{ runner.temp }}/x" }
+      - uses: actions/upload-artifact@v4
+        with: { name: Painter-Mac, path: "${{ runner.temp }}/out" }

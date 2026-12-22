@@ -21,7 +21,7 @@ public partial class MainWindow
 {
     readonly Dictionary<Layer, (int ver, SKBitmap bmp, BitmapSource src, int w, int h)> thumbs = new();
     readonly DispatcherTimer thumbTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
-    static DrawingBrush checkerBrush;
+    static Brush checkerBrush;
 
     const double RowH = 46, RowGap = 3, RowStep = RowH + RowGap;
     const double LiftScale = 0.02, Rubber = 5;
@@ -134,11 +134,15 @@ public partial class MainWindow
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
             Width = 24, Height = 24, Stretch = Stretch.None
         };
+#if MAC
+        WpfExtensions.FollowInk(p, Shape.StrokeProperty);
+#else
         p.SetBinding(Shape.StrokeProperty, new Binding("Foreground")
         {
             RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1),
             FallbackValue = IconInk
         });
+#endif
         return new Viewbox { Width = size, Height = size, Child = new Canvas { Width = 24, Height = 24, Children = { p } } };
     }
 
@@ -154,27 +158,20 @@ public partial class MainWindow
 
     void UpdateLayersBg()
     {
-        var c = (Theme.Current.B("Card") as SolidColorBrush)?.Color ?? System.Windows.Media.Colors.White;
-        LayersCard.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(222, c.R, c.G, c.B));
+        var c = (Painter.Theme.Current.B("Card") as SolidColorBrush)?.Color ?? Colors.White;
+        LayersCard.Background = new SolidColorBrush(WColor.FromArgb(222, c.R, c.G, c.B));
     }
 
     static Brush Checker()
     {
-        if (checkerBrush != null) return checkerBrush;
-        var g = new DrawingGroup();
-        g.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
-        var gray = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE4, 0xE6, 0xEA));
-        g.Children.Add(new GeometryDrawing(gray, null, new RectangleGeometry(new Rect(0, 0, 5, 5))));
-        g.Children.Add(new GeometryDrawing(gray, null, new RectangleGeometry(new Rect(5, 5, 5, 5))));
-        checkerBrush = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 10, 10), ViewportUnits = BrushMappingMode.Absolute };
-        checkerBrush.Freeze();
+        checkerBrush ??= U.CheckerBrush(10, "#E4E6EA");
         return checkerBrush;
     }
 
     BitmapSource Thumb(Layer L)
     {
         if (thumbs.TryGetValue(L, out var t) && t.ver == L.Version && t.w == Doc.W && t.h == Doc.H) return t.src;
-        var bmp = Render.Thumb(Doc, L, 88, 64);
+        var bmp = Painter.Render.Thumb(Doc, L, 88, 64);
         var src = Pix.ToBitmapSource(bmp);
         if (thumbs.TryGetValue(L, out var old)) old.bmp?.Dispose();
         thumbs[L] = (L.Version, bmp, src, Doc.W, Doc.H);
@@ -433,7 +430,7 @@ public partial class MainWindow
         {
             CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 0, RowGap), Height = RowH,
             BorderThickness = new Thickness(1.2), BorderBrush = Brushes.Transparent, Tag = L, Cursor = Cursors.Hand, ClipToBounds = true,
-            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransformOrigin = U.Rel(0.5, 0.5),
             ToolTip = Loc.T("layers.row_tip")
         };
         ToolTipService.SetInitialShowDelay(row, 900);
@@ -564,8 +561,9 @@ public partial class MainWindow
             else if (mode == 2 && before != null) { mode = 0; EndOpacity(); }
         };
         row.PreviewMouseRightButtonDown += (s, e) => { if (ldrag == null && !layerSel.Contains(L)) ClickLayer(L, false, false); };
-        row.ContextMenu = new ContextMenu();
-        row.ContextMenuOpening += (s, e) => { if (ldrag != null) { e.Handled = true; return; } FillLayerMenu(row.ContextMenu, L); };
+        var menu = new ContextMenu();
+        row.ContextMenu = menu;
+        row.ContextMenuOpening += (s, e) => { if (ldrag != null) { e.Handled = true; return; } FillLayerMenu(menu, L); };
 
         UpdateRow(ui);
         return ui;
@@ -577,13 +575,13 @@ public partial class MainWindow
     {
         var L = ui.L;
         bool sel = layerSel.Contains(L), act = L == Doc.Active;
-        var accent = (U.Accent as SolidColorBrush)?.Color ?? System.Windows.Media.Colors.SteelBlue;
+        var accent = (U.Accent as SolidColorBrush)?.Color ?? Colors.SteelBlue;
         // a lifted row keeps its selected color (opaque); the border is always 1.2 thick, only its color changes → content doesn't shift
         ui.Row.Background = ui.Lifted || sel ? U.AccentTint : ui.Hover && ldrag == null ? U.Hover : Brushes.Transparent;
         ui.Row.BorderBrush = ui.Lifted ? U.Accent : Brushes.Transparent;
         ui.Bar.Background = new SolidColorBrush(sel || ui.Lifted
-            ? System.Windows.Media.Color.FromArgb(70, accent.R, accent.G, accent.B)
-            : System.Windows.Media.Color.FromArgb(34, 128, 138, 158));
+            ? WColor.FromArgb(70, accent.R, accent.G, accent.B)
+            : WColor.FromArgb(34, 128, 138, 158));
         SizeBar(ui);
         ui.Thumb.BorderBrush = act ? U.Accent : U.Line;
         ui.Thumb.BorderThickness = new Thickness(act ? 1.5 : 1);
@@ -675,7 +673,7 @@ public partial class MainWindow
         r.Lifted = true;
         Panel.SetZIndex(r.Row, z);
         r.Row.ClipToBounds = false;
-        r.Shadow ??= new DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0, Color = System.Windows.Media.Colors.Black };
+        r.Shadow ??= new DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0, Color = Colors.Black };
         r.Row.Effect = r.Shadow;
         ToolTipService.SetIsEnabled(r.Row, false);
         UpdateRow(r);
@@ -806,7 +804,7 @@ public partial class MainWindow
     int GapAt(double y)
     {
         int k = 0;
-        foreach (var r in rows) if (r.Row.TranslatePoint(new Point(0, RowH / 2), LayerList).Y - r.Cur < y) k++;
+        foreach (var r in rows) if (U.At(r.Row, new Point(0, RowH / 2), LayerList).Y - r.Cur < y) k++;
         return Math.Clamp(k, 0, rows.Count - 1);
     }
 
@@ -953,7 +951,7 @@ public partial class MainWindow
         var c = Doc.Paper;
         bool tr = Doc.Transparent;
         var cover = Doc.Layers.LastOrDefault(CoversCanvas);
-        paperSwatch.Background = tr ? Checker() : new SolidColorBrush(System.Windows.Media.Color.FromRgb(c.Red, c.Green, c.Blue));
+        paperSwatch.Background = tr ? Checker() : new SolidColorBrush(WColor.FromRgb(c.Red, c.Green, c.Blue));
         paperSwatch.BorderBrush = U.Line;
         paperName.SetResourceReference(TextBlock.ForegroundProperty, tr || cover != null ? "C.Sub" : "C.Ink");
         paperEye.Content = Icons.Get(tr ? "eyeoff" : "eye", 16);
@@ -1071,7 +1069,7 @@ public partial class MainWindow
     }
 
     /// <summary>Changes the theme without writing it to settings (live theme-switch test).</summary>
-    internal void TestLayerTheme(string id) { Theme.Apply(Theme.Find(id)); UpdateLayersBg(); RefreshLayers(); }
+    internal void TestLayerTheme(string id) { Painter.Theme.Apply(Painter.Theme.Find(id)); UpdateLayersBg(); RefreshLayers(); }
 
     internal void TestPaper(string v)
     {

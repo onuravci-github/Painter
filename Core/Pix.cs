@@ -1,6 +1,8 @@
+#if !MAC
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+#endif
 using SkiaSharp;
 
 namespace Painter;
@@ -157,8 +159,12 @@ public static unsafe class Pix
         try
         {
             src.Position = pos;
+#if MAC
+            return MacImages.Load(src);
+#else
             var dec = BitmapDecoder.Create(src, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             return FromBitmapSource(dec.Frames[0]);
+#endif
         }
         catch { return null; }
     }
@@ -185,9 +191,13 @@ public static unsafe class Pix
 
     static SKBitmap LoadWic(string path)
     {
+#if MAC
+        return MacImages.Load(path);
+#else
         using var fs = File.OpenRead(path);
         var dec = BitmapDecoder.Create(fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         return FromBitmapSource(dec.Frames[0]);
+#endif
     }
 
     /// <summary>Applies the EXIF orientation of phone photos.</summary>
@@ -218,6 +228,10 @@ public static unsafe class Pix
         return nb;
     }
 
+#if MAC
+    public static SKBitmap FromBitmapSource(BitmapSource s) => MacImages.FromScreen(s);
+    public static BitmapSource ToBitmapSource(SKBitmap b) => MacImages.ToScreen(b);
+#else
     public static SKBitmap FromBitmapSource(BitmapSource s)
     {
         var conv = new FormatConvertedBitmap(s, PixelFormats.Pbgra32, null, 0);
@@ -232,6 +246,7 @@ public static unsafe class Pix
         bs.Freeze();
         return bs;
     }
+#endif
 
     /// <summary>Makes an image whose alpha is all 0 (a DIB from the clipboard) opaque.</summary>
     public static void FixZeroAlpha(SKBitmap b)
@@ -267,9 +282,13 @@ public static unsafe class Pix
                 break;
             case ".bmp":
                 ws.Dispose();
+#if MAC
+                MacImages.SaveBmp(b, fs);
+#else
                 var enc = new BmpBitmapEncoder();
                 enc.Frames.Add(BitmapFrame.Create(ToBitmapSource(b)));
                 enc.Save(fs);
+#endif
                 break;
             default:
                 pm.Encode(ws, new SKPngEncoderOptions(SKPngEncoderFilterFlags.AllFilters, 6));

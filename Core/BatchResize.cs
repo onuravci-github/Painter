@@ -42,10 +42,14 @@ public static class BatchResize
         catch { }
         try
         {
+#if MAC
+            return MacImages.Size(path);
+#else
             using var fs = File.OpenRead(path);
             var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(fs, System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None);
             var f = dec.Frames[0];
             return (f.PixelWidth, f.PixelHeight);
+#endif
         }
         catch { return null; }
     }

@@ -8,7 +8,7 @@ namespace Painter;
 /// AI models (run locally, no internet needed once downloaded):
 ///  • SAM 2.1 Tiny — selects the clicked object (encoder once per image, decoder ~10 ms per click)
 ///  • BiRefNet-lite — removes the background
-/// Uses the graphics card through DirectML when possible, otherwise the CPU.
+/// Uses the graphics card through DirectML (Mac: CoreML) when possible, otherwise the CPU.
 /// Models are loaded only when a tool first needs them, and released again after a few idle minutes.
 /// </summary>
 public static class AI
@@ -25,6 +25,8 @@ public static class AI
 
     public static bool HasSam => ModelStore.HasAll(ModelStore.Sam);
     public static bool HasBg => ModelStore.HasAll(ModelStore.Background);
+    /// <summary>What is in memory now (tests): "magic", "background", or both.</summary>
+    public static string LoadedNames => string.Join("+", new[] { samEnc != null || samDec != null ? "magic" : null, bgNet != null ? "background" : null }.Where(s => s != null));
     public static bool Loaded => samEnc != null || samDec != null || bgNet != null;
 
     static InferenceSession Open(string file)
@@ -34,9 +36,16 @@ public static class AI
         {
             if (Environment.GetEnvironmentVariable("PAINTER_AI_DEVICE") == "cpu") throw new NotSupportedException("CPU forced");
             var o = new SessionOptions { EnableMemoryPattern = false, EnableCpuMemArena = Environment.GetEnvironmentVariable("PAINTER_AI_ARENA") == "1", ExecutionMode = ExecutionMode.ORT_SEQUENTIAL, GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+#if MAC
+            MacAI.UseCoreMl(o, file);
+#else
             o.AppendExecutionProvider_DML(Gpu.BestAdapter());
+#endif
             var s = new InferenceSession(path, o);
             DeviceId = "gpu";
+#if MAC
+            MacAI.OnChip.Add(file);
+#endif
             return s;
         }
         catch (Exception ex)
@@ -46,6 +55,26 @@ public static class AI
             DeviceId = "cpu";
             return new InferenceSession(path, o);
         }
+    }
+
+    /// <summary>Runs a model. Mac: if CoreML fails or gives an unusable answer, the same model runs on the processor from then on.</summary>
+    static IDisposableReadOnlyCollection<DisposableNamedOnnxValue> Run(ref InferenceSession s, string file, IReadOnlyCollection<NamedOnnxValue> inputs)
+    {
+#if MAC
+        if (MacAI.OnChip.Contains(file))
+        {
+            try
+            {
+                var r = s.Run(inputs);
+                if (MacAI.Usable(r)) return r;
+                r.Dispose(); LastError = "CoreML gave an unusable result";
+            }
+            catch (Exception ex) { LastError = ex.Message; }
+            MacAI.OnChip.Remove(file); MacAI.ProcessorOnly.Add(file);
+            s.Dispose(); s = null; s = Open(file);
+        }
+#endif
+        return s.Run(inputs);
     }
 
     static Timer idleTimer;
@@ -142,7 +171,7 @@ public static class AI
                 var dims = samEnc.InputMetadata[inName].Dimensions;
                 int S = dims.Length == 4 && dims[2] > 0 ? dims[2] : 1024;
                 var t = ToTensor(image, region, S);
-                using var res = samEnc.Run(new[] { NamedOnnxValue.CreateFromTensor(inName, t) });
+                using var res = Run(ref samEnc, "sam2_encoder.onnx", new[] { NamedOnnxValue.CreateFromTensor(inName, t) });
                 var e = new SamEmbedding { Region = region, Key = key };
                 var list = res.ToList();
                 foreach (var r in list)
@@ -198,7 +227,7 @@ public static class AI
                     if (v == null) throw new Exception("Unknown model input: " + name);
                     inputs.Add(NamedOnnxValue.CreateFromTensor(name, v));
                 }
-                using var res = samDec.Run(inputs);
+                using var res = Run(ref samDec, "sam2_decoder.onnx", inputs);
                 var outs = res.ToList();
                 var masks = outs.First(o => o.Name.Contains("mask")).AsTensor<float>();
                 var scoresV = outs.FirstOrDefault(o => !o.Name.Contains("mask") || o.Name.Contains("iou") || o.Name.Contains("score"));
@@ -266,7 +295,7 @@ public static class AI
                 var dims = bgNet.InputMetadata[inName].Dimensions;
                 int S = dims.Length == 4 && dims[2] > 0 ? dims[2] : 1024;
                 var t = ToTensor(image, new SKRectI(0, 0, image.Width, image.Height), S);
-                using var res = bgNet.Run(new[] { NamedOnnxValue.CreateFromTensor(inName, t) });
+                using var res = Run(ref bgNet, "birefnet_lite.onnx", new[] { NamedOnnxValue.CreateFromTensor(inName, t) });
                 var o = res.First().AsTensor<float>();
                 int oh = o.Dimensions[2], ow = o.Dimensions[3];
                 var m = new float[ow * oh];
@@ -286,6 +315,7 @@ public static class AI
     }
 }
 
+#if !MAC
 /// <summary>
 /// Picks the graphics card for DirectML: the one with the most dedicated video memory.
 /// On a PC with a built-in (Intel/AMD iGPU) and a separate card, adapter 0 is often the built-in one,
@@ -343,3 +373,4 @@ static class Gpu
         return best.Value;
     }
 }
+#endif

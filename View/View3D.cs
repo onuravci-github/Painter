@@ -152,7 +152,7 @@ public sealed class View3D
             if (e > 0.55f)
             {
                 float a = (e - 0.55f) / 0.45f;
-                using var tp = new SKPaint { IsAntialias = true, TextSize = 12.5f * dpi, Typeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold), Color = act ? SKColors.White : new SKColor(30, 34, 42, (byte)(255 * a)) };
+                using var tp = new SKPaint { IsAntialias = true, TextSize = 12.5f * dpi, Typeface = SKTypeface.FromFamilyName(TextRender.Local("Segoe UI"), SKFontStyle.Bold), Color = act ? SKColors.White : new SKColor(30, 34, 42, (byte)(255 * a)) };
                 string name = pl.L.Name + (pl.L.Visible ? "" : "  " + Loc.T("view.hidden_suffix"));
                 float tw = tp.MeasureText(name);
                 var at = pl.Q[0];

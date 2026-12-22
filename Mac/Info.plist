@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>Creaps.Painter</string>
+  <key>CFBundleName</key><string>Painter</string>
+  <key>CFBundleDisplayName</key><string>Painter</string>
+  <key>CFBundleExecutable</key><string>Painter</string>
+  <key>CFBundleIconFile</key><string>Painter</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© 2026 Onur AVCI</string>
+  <!-- "Open with → Painter" in Finder; Painter never takes pictures over from the app that opens them now -->
+  <key>CFBundleDocumentTypes</key><array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Painter project</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key><array><string>creaps.painter.project</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Picture</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array>
+        <string>public.png</string><string>public.jpeg</string><string>org.webmproject.webp</string><string>com.microsoft.bmp</string><string>com.compuserve.gif</string>
+        <string>public.tiff</string><string>public.heic</string><string>public.heif</string><string>public.avif</string><string>com.microsoft.ico</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key><array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>creaps.painter.project</string><key>UTTypeDescription</key><string>Painter project</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>painter</string><string>resim</string></array></dict>
+    </dict>
+  </array>
+</dict></plist>

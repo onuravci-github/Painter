@@ -137,11 +137,15 @@ public static class Icons
             Width = 24, Height = 24, Stretch = Stretch.None
         };
         if (brush != null) p.Stroke = brush;
+#if MAC
+        else WpfExtensions.FollowInk(p, Shape.StrokeProperty);
+#else
         else p.SetBinding(Shape.StrokeProperty, new Binding("Foreground")
         {
             RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1),
             FallbackValue = Fallback
         });
+#endif
         return new Viewbox { Width = size, Height = size, Child = new Canvas { Width = 24, Height = 24, Children = { p } } };
     }
 }

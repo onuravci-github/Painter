@@ -94,14 +94,14 @@ public static class U
     /// <summary>Icon + slider + value, in one row.</summary>
     public static (FrameworkElement row, Slider slider, TextBlock value) IconSlider(string icon, string tip, double min, double max, double v, Func<double, string> fmt, Action<double> changed)
     {
-        var g = new System.Windows.Controls.Grid { Margin = new Thickness(0, 4, 0, 4), ToolTip = tip, Background = Brushes.Transparent };
+        var g = new Grid { Margin = new Thickness(0, 4, 0, 4), ToolTip = tip, Background = Brushes.Transparent };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
         var ic = new ContentControl { Content = Icons.Get(icon, 18), Foreground = Sub, VerticalAlignment = VerticalAlignment.Center, Focusable = false };
         var s = new Slider { Minimum = min, Maximum = max, Value = v, VerticalAlignment = VerticalAlignment.Center };
         var val = new TextBlock { Text = fmt(v), FontSize = 12.5, Foreground = Sub, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        System.Windows.Controls.Grid.SetColumn(s, 1); System.Windows.Controls.Grid.SetColumn(val, 2);
+        Grid.SetColumn(s, 1); Grid.SetColumn(val, 2);
         g.Children.Add(ic); g.Children.Add(s); g.Children.Add(val);
         s.ValueChanged += (o, e) => { val.Text = fmt(s.Value); changed(s.Value); };
         return (g, s, val);
@@ -121,6 +121,59 @@ public static class U
         }
         return wp;
     }
+
+    /// <summary>A gradient with evenly spaced colors; the angle is in degrees (0 = left to right, 90 = top to bottom).</summary>
+    public static Brush Grad(Color a, Color b, double angle) => Grad(new[] { a, b }, angle);
+    public static Brush Grad(Color[] c, double angle)
+    {
+        double r = angle * Math.PI / 180;
+#if MAC
+        var g = new Avalonia.Media.LinearGradientBrush { StartPoint = Avalonia.RelativePoint.TopLeft, EndPoint = new Avalonia.RelativePoint(Math.Cos(r), Math.Sin(r), Avalonia.RelativeUnit.Relative) };
+#else
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(Math.Cos(r), Math.Sin(r)) };
+#endif
+        for (int i = 0; i < c.Length; i++) g.GradientStops.Add(new GradientStop(c[i], i / (double)(c.Length - 1)));
+        g.Freeze();
+        return g;
+    }
+
+    /// <summary>White/gray squares behind transparent pictures; tile = size of two squares.</summary>
+    public static Brush CheckerBrush(double tile, string gray)
+    {
+        double h = tile / 2;
+#if MAC
+        var g = new Avalonia.Media.DrawingGroup();
+        void Sq(Brush b, double x, double y, double s) => g.Children.Add(new Avalonia.Media.GeometryDrawing { Brush = b, Geometry = new RectangleGeometry(new Rect(x, y, s, s)) });
+        Sq(Brushes.White, 0, 0, tile); Sq(B(gray), 0, 0, h); Sq(B(gray), h, h, h);
+        var all = new Avalonia.RelativeRect(0, 0, tile, tile, Avalonia.RelativeUnit.Absolute);
+        return new DrawingBrush(g) { TileMode = Avalonia.Media.TileMode.Tile, SourceRect = all, DestinationRect = all };
+#else
+        var g = new DrawingGroup();
+        void Sq(Brush b, double x, double y, double s) => g.Children.Add(new GeometryDrawing(b, null, new RectangleGeometry(new Rect(x, y, s, s))));
+        Sq(Brushes.White, 0, 0, tile); Sq(B(gray), 0, 0, h); Sq(B(gray), h, h, h);
+        var br = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, tile, tile), ViewportUnits = BrushMappingMode.Absolute };
+        br.Freeze();
+        return br;
+#endif
+    }
+
+#if MAC
+    /// <summary>A point in parts of the element (0.5, 0.5 = its center), for RenderTransformOrigin.</summary>
+    public static Avalonia.RelativePoint Rel(double x, double y) => new(x, y, Avalonia.RelativeUnit.Relative);
+    public static Point At(Visual from, Point p, Visual to) => Avalonia.VisualExtensions.TranslatePoint(from, p, to) ?? default;
+    public static RadialGradientBrush Radial(double ox, double oy, double cx, double cy, double r) => new() { GradientOrigin = Rel(ox, oy), Center = Rel(cx, cy), RadiusX = new(r, Avalonia.RelativeUnit.Relative), RadiusY = new(r, Avalonia.RelativeUnit.Relative) };
+    public static BitmapSource AppPicture() => new(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Painter/Assets/painter-icon.png")));
+    public static DependencyObject ParentOf(DependencyObject d) => VisualTreeHelper.GetParent(d);
+#else
+    /// <summary>A point in parts of the element (0.5, 0.5 = its center), for RenderTransformOrigin.</summary>
+    public static Point Rel(double x, double y) => new(x, y);
+    /// <summary>Where a point of one element lies in another.</summary>
+    public static Point At(UIElement from, Point p, UIElement to) => from.TranslatePoint(p, to);
+    /// <summary>A round gradient without colors yet: light point, center and radius in parts of the element.</summary>
+    public static RadialGradientBrush Radial(double ox, double oy, double cx, double cy, double r) => new() { GradientOrigin = new Point(ox, oy), Center = new Point(cx, cy), RadiusX = r, RadiusY = r };
+    public static ImageSource AppPicture() => new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/docs/painter-icon.png"));
+    public static DependencyObject ParentOf(DependencyObject d) => d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+#endif
 
     public static Border Sep(double top = 10, double bottom = 10) => new() { Height = 1, Background = Line, Margin = new Thickness(0, top, 0, bottom) };
 }

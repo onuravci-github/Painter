@@ -52,7 +52,7 @@ public sealed class Obj3DTool : Tool
     Layer hot;
     static int hintCount;
     // placement ghost
-    ImageSource ghost; (string, SKColor, bool, int, float, float) ghostKey;
+    BitmapSource ghost; (string, SKColor, bool, int, float, float) ghostKey;
 
     public override bool HoverOverlay => true;
     public override Cursor Cursor
@@ -782,7 +782,7 @@ public sealed class Obj3DTool : Tool
         }
         var q0 = R.Apply(bc); var t = R.Apply(Vector3.Cross(ax, bc));
         const float e = 0.01f;
-        var tan = (Proj(L, q0 + t * e) - Proj(L, q0)) / e;
+        Vector tan = (Proj(L, q0 + t * e) - Proj(L, q0)) / e;
         // if the ring is turned edge-on the tangent gets short: keep it from being too slow/unstable
         double min = RadiusDip(L) * 0.35;
         if (tan.Length < min) tan = tan.Length < 1e-6 ? new Vector(min, 0) : tan * (min / tan.Length);
@@ -983,7 +983,7 @@ public sealed class Obj3DTool : Tool
         var info = L.Obj3D with { Color = color, Gloss = gloss };
         var (painted, xf) = Adopt(L, ref info);
         if (xf is SKMatrix m) L.Xf = m;
-        if (painted) (Application.Current?.MainWindow as MainWindow)?.Toast(PaintedMsg);
+        if (painted) Painter.MainWindow.Current?.Toast(PaintedMsg);
         L.Bmp = Mine(Obj3DRender.Render(info));
         L.Obj3D = info;
         L.TouchAll();
@@ -1048,7 +1048,7 @@ public sealed class Obj3DTool : Tool
         if (final)
         {
             if (n > 0) DocOps.Commit(d, Loc.T("otool.light_dir"), before);
-            if (skipped > 0) (Application.Current?.MainWindow as MainWindow)?.Toast(skipped == 1
+            if (skipped > 0) Painter.MainWindow.Current?.Toast(skipped == 1
                 ? Loc.T("otool.light_skipped_one")
                 : Loc.F("otool.light_skipped", skipped));
         }
@@ -1136,6 +1136,9 @@ public sealed class Obj3DTool : Tool
                 c.DrawPath(path, dark); c.DrawPath(head, darkF);
                 c.DrawCircle(16, 16, 2.6f, white); c.DrawCircle(16, 16, 1.6f, darkF);
             }
+#if MAC
+            return new Cursor(Pix.ToBitmapSource(bmp), new Avalonia.PixelPoint(N / 2, N / 2));
+#else
             // .cur: ICONDIR + ICONDIRENTRY + BITMAPINFOHEADER + 32bpp BGRA (bottom-up) + AND mask
             var ms = new MemoryStream();
             var w = new BinaryWriter(ms);
@@ -1158,6 +1161,7 @@ public sealed class Obj3DTool : Tool
             for (int i = 0; i < andSize; i++) w.Write((byte)0);
             w.Flush(); ms.Position = 0;
             return new Cursor(ms);
+#endif
         }
         catch { return Cursors.Hand; }
     }

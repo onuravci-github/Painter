@@ -1,0 +1,24 @@
+# Yalnız Mac sürümünde olan ya da orada farklı yazılan metinler. Strings.tr.txt dosyasından sonra okunur.
+# Kısayollar burada tekrarlanmaz: ortak metinlerdeki "Ctrl+S" ekranda ⌘S olur (Loc.Keys).
+mac.menu.settings=Ayarlar…
+mac.menu.file=Dosya
+mac.menu.edit=Düzen
+mac.menu.view=Görünüm
+mac.menu.copy=Resmi kopyala
+mac.menu.fit=Ekrana sığdır
+mac.menu.zoom_in=Yakınlaştır
+mac.menu.zoom_out=Uzaklaştır
+mac.menu.view3d=Katmanları 3B göster
+mac.resize=Resimleri boyutlandır…
+mac.resize_tip=Bir ya da birçok resim birden: yüzde veya piksel, biçim, kalite
+mac.update.installing=Painter {0} indiriliyor…
+mac.update.move=Painter'ın içinden güncellemek için önce onu Uygulamalar klasörüne taşı.
+main.grid_tip=Izgara: tuvalde görünür, taşımalar adım adım gider (sağ tık ya da ⌃-tık: aralık)
+notice.show_folder=Finder'da göster
+resize.open_folder=Finder'da göster
+settings.notifications_tip=Painter arka plandayken kaydetme, dışa aktarma ya da model indirme bitince ekranın sağ altında küçük bir bildirim çıkar
+mac.update.failed_title=Güncelleme kurulamadı
+mac.update.failed=Önceki sürümün duruyor, hiçbir şey kaybolmadı. Yeni sürümü sayfasından indirip Uygulamalar'a sürükleyebilirsin.
+mac.update.norights=Kullanıcı hesabın bu klasördeki uygulamaları değiştiremiyor, bu yüzden Painter kendini burada güncelleyemiyor. Yeni sürümü sayfasından indirip Uygulamalar'a sürükle; macOS bir yönetici parolası isteyecek. Ayarların korunur.
+mac.update.page=İndirme sayfasını aç
+mac.update.resizing=Resimler boyutlandırılıyor. Bitince güncelle.

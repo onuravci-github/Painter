@@ -37,8 +37,12 @@ public partial class MainWindow : Window
     readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     bool closingConfirmed;
 
+    /// <summary>The app's main window (null while only the resize window is open).</summary>
+    public static MainWindow Current { get; private set; }
+
     public MainWindow()
     {
+        Current = this;
         InitializeComponent();
         View.Win = this; View.Overlay = Over; Over.V = View;
         foreach (var t in new Tool[] { TSelect, TMove, TBrush, TFill, TPick, TCanvas, TShape, TText, TCollage, TMagic, TVec, TObj }) { t.V = View; t.W = this; }
@@ -61,6 +65,9 @@ public partial class MainWindow : Window
         View.ToolDownChanged += () => BuildSelActions();
         TCanvas.PendingChanged += () => BuildSelActions();
         CanvasHost.SizeChanged += (s, e) => PlaceSelActions();
+#if MAC
+        ScalingChanged += (s, e) => View.InvalidateAll(); // moved between a Retina and an ordinary screen
+#endif
         View.V3.Exited += () => { btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; };
         View.V3.Picked += () => RefreshLayers();
         toastTimer.Tick += (s, e) => HideToast();
@@ -79,7 +86,9 @@ public partial class MainWindow : Window
         SelectTool(TBrush);
         StartAutosave();
         PaintNotice.Enabled = () => Settings.Notifications;
+#if !MAC
         AppQuit.Listen(this, QuitForInstaller);
+#endif
         Loaded += (s, e) => InitUpdates();
         // AI models are loaded only when a tool first needs them (saves 300+ MB RAM at idle)
     }
@@ -235,7 +244,7 @@ public partial class MainWindow : Window
     public void PickColorAt(SKPoint p)
     {
         if (p.X < 0 || p.Y < 0 || p.X >= Doc.W || p.Y >= Doc.H) return;
-        var c = Render.Sample(Doc, p);
+        var c = Painter.Render.Sample(Doc, p);
         if (c.Alpha == 0) return;
         if (UseSecondary) SetColor2(c); else SetColor(c); // Alt+right click: to the secondary color
     }
@@ -247,12 +256,12 @@ public partial class MainWindow : Window
 
     // ===================== toast =====================
 
-    public void Toast(string msg, string action = null, Action onAction = null, double seconds = 2.6, System.Windows.Media.Imaging.BitmapSource thumb = null)
+    public void Toast(string msg, string action = null, Action onAction = null, double seconds = 2.6, BitmapSource thumb = null)
     {
         ToastText.Text = msg;
         var ac = (U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue;
         var ac2 = (Application.Current.Resources["C.Accent2"] as SolidColorBrush)?.Color ?? ac;
-        ToastMark.Fill = new LinearGradientBrush(ac, ac2, 90);
+        ToastMark.Fill = U.Grad(ac, ac2, 90);
         if (thumb != null) { ToastThumb.Fill = new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }; ToastThumb.Visibility = Visibility.Visible; }
         else ToastThumb.Visibility = Visibility.Collapsed;
         if (action != null)
@@ -269,7 +278,7 @@ public partial class MainWindow : Window
             // slides down a little and fades in; the brush mark "paints" from top to bottom
             ToastBox.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
             ToastShift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut } });
-            var sc = new ScaleTransform(1, 0); ToastMark.RenderTransform = sc; ToastMark.RenderTransformOrigin = new Point(0.5, 0);
+            var sc = new ScaleTransform(1, 0); ToastMark.RenderTransform = sc; ToastMark.RenderTransformOrigin = U.Rel(0.5, 0);
             sc.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)) { BeginTime = TimeSpan.FromMilliseconds(80) });
         }
         toastTimer.Stop(); toastTimer.Interval = TimeSpan.FromSeconds(seconds); toastTimer.Start();
@@ -290,6 +299,7 @@ public partial class MainWindow : Window
 
     public Task<int> Ask(string title, string message, params string[] buttons)
     {
+        cancelAsk?.Invoke(); // a question still open is answered with its last button, so nobody waits for it forever
         var tcs = new TaskCompletionSource<int>();
         ModalHost.Children.Clear();
         var sp = new StackPanel();
@@ -297,7 +307,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(message)) sp.Children.Add(new TextBlock { Text = message, Foreground = U.Sub, TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 22, 0, 0) };
         KeyEventHandler esc = null;
-        void Done(int i) { ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); KeyDown -= esc; tcs.TrySetResult(i); }
+        void Done(int i) { cancelAsk = null; ModalHost.Visibility = Visibility.Collapsed; ModalHost.Children.Clear(); KeyDown -= esc; tcs.TrySetResult(i); }
         esc = (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Done(buttons.Length - 1); } };
         for (int i = 0; i < buttons.Length; i++)
         {
@@ -311,14 +321,16 @@ public partial class MainWindow : Window
         {
             Background = U.Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(24, 22, 22, 18), Width = 460, Child = sp,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
+            Effect = new DropShadowEffect { BlurRadius = 30, ShadowDepth = 4, Opacity = 0.25 }
         };
+        cancelAsk = () => Done(buttons.Length - 1);
         ModalHost.Children.Add(card);
         ModalHost.Visibility = Visibility.Visible;
         KeyDown += esc;
         return tcs.Task;
     }
 
+    Action cancelAsk;
     bool ModalOpen => ModalHost.Visibility == Visibility.Visible;
 
     // ===================== keyboard =====================
@@ -370,6 +382,10 @@ public partial class MainWindow : Window
                 case Key.D1: case Key.NumPad1: View.ZoomAt(new SKPoint(View.PixelWidth / 2f, View.PixelHeight / 2f), 1); break;
                 case Key.OemPlus: case Key.Add: View.ZoomStep(1); break;
                 case Key.OemMinus: case Key.Subtract: View.ZoomStep(-1); break;
+#if MAC
+                case Key.OemComma: OpenSettings(); break;
+                case Key.W: Close(); break;
+#endif
                 default: return;
             }
             e.Handled = true;
@@ -441,7 +457,12 @@ public partial class MainWindow : Window
     {
         if (!double.IsNaN(Settings.WinX) && Settings.WinW > 400)
         {
-            Left = Settings.WinX; Top = Settings.WinY; Width = Settings.WinW; Height = Settings.WinH;
+#if MAC
+            Position = new Avalonia.PixelPoint((int)Settings.WinX, (int)Settings.WinY);
+#else
+            Left = Settings.WinX; Top = Settings.WinY;
+#endif
+            Width = Settings.WinW; Height = Settings.WinH;
             WindowStartupLocation = WindowStartupLocation.Manual;
         }
         else WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -451,13 +472,19 @@ public partial class MainWindow : Window
     void SaveWindow()
     {
         Settings.WinMax = WindowState == WindowState.Maximized;
+#if MAC
+        // a maximized or full-screen window keeps the last normal place
+        if (WindowState == WindowState.Normal && Width > 0) { Settings.WinX = Position.X; Settings.WinY = Position.Y; Settings.WinW = Width; Settings.WinH = Height; }
+#else
         var r = RestoreBounds;
         if (!r.IsEmpty) { Settings.WinX = r.Left; Settings.WinY = r.Top; Settings.WinW = r.Width; Settings.WinH = r.Height; }
+#endif
         Settings.Save();
     }
 
     async void OnClosing(object sender, CancelEventArgs e)
     {
+        if (Doc != null) CommitText(); // text still being typed counts as unsaved work
         if (quitForUpdate) { SaveWindow(); return; } // keep the recovery file: the next start offers it back
         if (closingConfirmed || TestMode) { SaveWindow(); ClearRecovery(); return; }
         if (Doc.Dirty)
@@ -485,6 +512,7 @@ public partial class MainWindow : Window
         try
         {
             ModalHost.Visibility = Visibility.Collapsed;
+            CommitText();
             if (Doc != null && Doc.Dirty && !TestMode)
             {
                 var snap = FileIO.Snap(Doc, true);

@@ -22,7 +22,7 @@ public partial class MainWindow
 
     BitmapSource DocThumb()
     {
-        try { using var b = Render.DocThumb(Doc, 220); return PaintNotice.ThumbOf(b, 220); }
+        try { using var b = Painter.Render.DocThumb(Doc, 220); return PaintNotice.ThumbOf(b, 220); }
         catch { return null; }
     }
 
@@ -66,8 +66,8 @@ public partial class MainWindow
         if (folder.Length <= max) return folder;
         var parts = folder.Split(System.IO.Path.DirectorySeparatorChar);
         string tail = parts[^1];
-        for (int i = parts.Length - 2; i > 0 && tail.Length + parts[i].Length + 1 <= max - 2; i--) tail = parts[i] + "\\" + tail;
-        return "…\\" + tail;
+        for (int i = parts.Length - 2; i > 0 && tail.Length + parts[i].Length + 1 <= max - 2; i--) tail = parts[i] + System.IO.Path.DirectorySeparatorChar + tail;
+        return "…" + System.IO.Path.DirectorySeparatorChar + tail;
     }
 
     /// <summary>An AI model finished downloading.</summary>

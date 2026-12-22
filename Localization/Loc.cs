@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Reflection;
+#if !MAC
 using System.Windows.Markup;
+#endif
 
 namespace Painter;
 
@@ -36,8 +38,16 @@ public static class Loc
 
     static Dictionary<string, string> Read(string lang)
     {
-        var d = new Dictionary<string, string>(StringComparer.Ordinal);
-        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"Painter.Strings.Strings.{lang}.txt");
+        var d = ReadFile(lang, new Dictionary<string, string>(StringComparer.Ordinal));
+#if MAC
+        ReadFile("mac." + lang, d);
+#endif
+        return d;
+    }
+
+    static Dictionary<string, string> ReadFile(string name, Dictionary<string, string> d)
+    {
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"Painter.Strings.Strings.{name}.txt");
         if (s == null) return d;
         using var r = new StreamReader(s, System.Text.Encoding.UTF8);
         string line;
@@ -46,10 +56,28 @@ public static class Loc
             if (line.Length == 0 || line[0] == '#') continue;
             int i = line.IndexOf('=');
             if (i <= 0) continue;
-            d[line[..i].Trim()] = line[(i + 1)..].Replace("\\n", "\n").Replace("\\t", "\t");
+            d[line[..i].Trim()] = Keys(line[(i + 1)..].Replace("\\n", "\n").Replace("\\t", "\t"));
         }
         return d;
     }
+
+#if MAC
+    /// <summary>Shortcuts in a text the way a Mac writes them: Ctrl+Shift+S → ⇧⌘S, Alt → ⌥.</summary>
+    public static string Keys(string s)
+    {
+        if (string.IsNullOrEmpty(s) || !(s.Contains("Ctrl") || s.Contains("Alt") || s.Contains("Shift"))) return s;
+        static string R(string t, string p, string to) => System.Text.RegularExpressions.Regex.Replace(t, p, to);
+        s = R(s, @"\bCtrl\+Shift\+(?=[A-Z0-9]\b)", "⇧⌘");
+        s = R(s, @"\bCtrl\+(?=[A-Z0-9]\b)", "⌘");
+        s = R(s, @"\bCtrl (?=[−+])", "⌘");
+        s = R(s, @"\bCtrl\+", "⌘ + "); s = R(s, @"\bCtrl\b", "⌘");
+        s = R(s, @"\bAlt\+", "⌥ + "); s = R(s, @"\bAlt\b(?!\S*[a-zçğıöşü])", "⌥");
+        s = R(s, @"\bShift\+", "⇧ + "); return R(s, @"\bShift\b", "⇧");
+    }
+#else
+    /// <summary>Shortcuts are written the Windows way; the Mac version turns them into its own signs.</summary>
+    public static string Keys(string s) => s;
+#endif
 
     /// <summary>Text for a key in the current language.</summary>
     public static string T(string key)
@@ -76,11 +104,19 @@ public static class Loc
 }
 
 /// <summary>XAML: Text="{l:T key}" (xmlns:l="clr-namespace:Painter").</summary>
+#if MAC
+public sealed class TExtension
+#else
 [MarkupExtensionReturnType(typeof(string))]
 public sealed class TExtension : MarkupExtension
+#endif
 {
     public string Key { get; set; }
     public TExtension() { }
     public TExtension(string key) { Key = key; }
+#if MAC
+    public object ProvideValue(IServiceProvider serviceProvider) => Loc.T(Key);
+#else
     public override object ProvideValue(IServiceProvider serviceProvider) => Loc.T(Key);
+#endif
 }

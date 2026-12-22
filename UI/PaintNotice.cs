@@ -84,12 +84,19 @@ public sealed class PaintNotice : Window
     PaintNotice(NoticeData d)
     {
         data = d;
+#if MAC
+        WindowDecorations = Avalonia.Controls.WindowDecorations.None; TransparencyLevelHint = new[] { Avalonia.Controls.WindowTransparencyLevel.Transparent }; Background = Brushes.Transparent;
+#else
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
+#endif
         Topmost = true; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; Focusable = false;
         SizeToContent = SizeToContent.Height; Width = 404;
-        FontFamily = new FontFamily("Segoe UI"); FontSize = 13;
+        FontSize = 13;
+#if !MAC
+        FontFamily = new FontFamily("Segoe UI");
         UseLayoutRounding = true; SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+#endif
         Title = AppPaths.AppName;
         seconds = d.Seconds > 0 ? d.Seconds : d.Actions.Count > 0 ? 8 : 6;
 
@@ -105,7 +112,7 @@ public sealed class PaintNotice : Window
             thumb = new Border
             {
                 Width = 80, Height = 80, Background = Brushes.White, CornerRadius = new CornerRadius(9), Padding = new Thickness(5), Child = inner,
-                RenderTransform = new RotateTransform(-3), RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(-3), RenderTransformOrigin = U.Rel(0.5, 0.5),
                 Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.28, Direction = 270 }
             };
         }
@@ -128,7 +135,7 @@ public sealed class PaintNotice : Window
         var titleGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-6, 0, 0, 0) };
         var swipe = Swipe();
         swipe.RenderTransform = swipeScale;
-        swipe.RenderTransformOrigin = new Point(0, 0.5);
+        swipe.RenderTransformOrigin = U.Rel(0, 0.5);
         swipe.HorizontalAlignment = HorizontalAlignment.Left;
         var titleText = new TextBlock
         {
@@ -161,6 +168,9 @@ public sealed class PaintNotice : Window
         if (d.Actions.Count > 0)
         {
             var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+#if MAC
+            row.LineSpacing = 6; // longer button texts may need a second line
+#endif
             foreach (var (label, act, primary) in d.Actions)
             {
                 var b = new Button { Style = U.S(primary ? "PrimaryBtn" : "FlatBtn"), Content = label, Padding = new Thickness(12, 5, 12, 6), Margin = new Thickness(0, 0, 8, 0), FontSize = 12.5, Focusable = false };
@@ -187,7 +197,7 @@ public sealed class PaintNotice : Window
         {
             Height = 3, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(16, 0, 16, 0),
             CornerRadius = new CornerRadius(1.5), Background = AccentGradient(), Opacity = 0.75,
-            RenderTransform = timerScale, RenderTransformOrigin = new Point(0, 0.5)
+            RenderTransform = timerScale, RenderTransformOrigin = U.Rel(0, 0.5)
         };
 
         var inside = new Grid { Children = { body, close, line } };
@@ -209,7 +219,9 @@ public sealed class PaintNotice : Window
         MouseEnter += (s, e) => timer.Pause();
         MouseLeave += (s, e) => timer.Resume();
 
+#if !MAC
         SourceInitialized += (s, e) => NoActivate();
+#endif
         Loaded += (s, e) => { Place(); Appear(); };
         if (ReduceMotion) { swipeScale.ScaleX = 1; slide.X = 0; }
         else Opacity = 0;
@@ -217,11 +229,11 @@ public sealed class PaintNotice : Window
 
     // ===================== look =====================
 
-    static LinearGradientBrush AccentGradient()
+    static Brush AccentGradient()
     {
         var a = (U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue;
         var b = (Application.Current.Resources["C.Accent2"] as SolidColorBrush)?.Color ?? a;
-        return new LinearGradientBrush(a, b, 0);
+        return U.Grad(a, b, 0);
     }
 
     /// <summary>A dry-brush swipe: thick rounded head, ragged tapering tail with a few bristle streaks (stretched to the title).</summary>
@@ -244,22 +256,19 @@ public sealed class PaintNotice : Window
     }
 
     /// <summary>Soft paint blob behind the app icon.</summary>
-    static FrameworkElement Blob() => new SPath
+    static FrameworkElement Blob()
     {
-        Data = Geometry.Parse("M40,6 C58,4 74,16 74,36 C75,55 62,74 40,73 C20,74 5,60 6,40 C6,22 20,7 40,6 Z"),
-        Fill = new RadialGradientBrush(Color.FromArgb(70, ((U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue).R, ((U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue).G, ((U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue).B), Colors.Transparent),
-        Width = 80, Height = 80, Stretch = Stretch.Fill
-    };
-
-    static Brush Checker()
-    {
-        var g = new DrawingGroup();
-        g.Children.Add(new GeometryDrawing(Brushes.White, null, new RectangleGeometry(new Rect(0, 0, 12, 12))));
-        var gray = new SolidColorBrush(Color.FromRgb(0xE3, 0xE6, 0xEA));
-        g.Children.Add(new GeometryDrawing(gray, null, new RectangleGeometry(new Rect(0, 0, 6, 6))));
-        g.Children.Add(new GeometryDrawing(gray, null, new RectangleGeometry(new Rect(6, 6, 6, 6))));
-        return new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 12, 12), ViewportUnits = BrushMappingMode.Absolute };
+        var a = (U.Accent as SolidColorBrush)?.Color ?? Colors.SlateBlue;
+        var g = U.Radial(0.5, 0.5, 0.5, 0.5, 0.5);
+        g.GradientStops.Add(new GradientStop(Color.FromArgb(70, a.R, a.G, a.B), 0)); g.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        return new SPath
+        {
+            Data = Geometry.Parse("M40,6 C58,4 74,16 74,36 C75,55 62,74 40,73 C20,74 5,60 6,40 C6,22 20,7 40,6 Z"),
+            Fill = g, Width = 80, Height = 80, Stretch = Stretch.Fill
+        };
     }
+
+    static Brush Checker() => U.CheckerBrush(12, "#E3E6EA");
 
     static BitmapSource appIcon;
     static BitmapSource AppIcon()
@@ -267,8 +276,12 @@ public sealed class PaintNotice : Window
         if (appIcon != null) return appIcon;
         try
         {
+#if MAC
+            appIcon = U.AppPicture();
+#else
             var dec = new IconBitmapDecoder(new Uri("pack://application:,,,/app.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             appIcon = dec.Frames.OrderByDescending(f => f.PixelWidth).First();
+#endif
         }
         catch { }
         return appIcon;
@@ -276,7 +289,7 @@ public sealed class PaintNotice : Window
 
     static T FindParent<T>(DependencyObject o) where T : DependencyObject
     {
-        while (o != null && o is not T) o = o is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(o) : LogicalTreeHelper.GetParent(o);
+        while (o != null && o is not T) o = U.ParentOf(o);
         return o as T;
     }
 
@@ -291,13 +304,19 @@ public sealed class PaintNotice : Window
             if (n == this) break;
             y -= n.ActualHeight - 22;
         }
+#if MAC
+        double k = DesktopScaling; // window positions on a Mac are in points, also on Retina screens
+        Position = new Avalonia.PixelPoint((int)((wa.Right - ActualWidth + 6) * k), (int)((y - ActualHeight + 8) * k));
+#else
         Left = wa.Right - ActualWidth + 6;
         Top = y - ActualHeight + 8;
+#endif
     }
 
     /// <summary>Work area (DIPs) of the monitor that shows Painter's active window, otherwise the one under the mouse.</summary>
     Rect WorkAreaDip()
     {
+#if !MAC
         try
         {
             IntPtr owner = IntPtr.Zero;
@@ -315,6 +334,7 @@ public sealed class PaintNotice : Window
             }
         }
         catch { }
+#endif
         return SystemParameters.WorkArea;
     }
 
@@ -343,6 +363,7 @@ public sealed class PaintNotice : Window
     /// <summary>Stops the countdown (tests: keep the notice still for a screenshot).</summary>
     public void Hold() { timer.Stop(); swipeScale.BeginAnimation(ScaleTransform.ScaleXProperty, null); swipeScale.ScaleX = 1; slide.BeginAnimation(TranslateTransform.XProperty, null); slide.X = 0; BeginAnimation(OpacityProperty, null); Opacity = 1; }
 
+#if !MAC
     /// <summary>The window's own native handle has WS_EX_NOACTIVATE (clicks never take focus) and WS_EX_TOOLWINDOW (no Alt+Tab).</summary>
     void NoActivate()
     {
@@ -365,6 +386,7 @@ public sealed class PaintNotice : Window
         var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rtb));
         using var fs = File.Create(path); enc.Save(fs);
     }
+#endif
 
     // ===================== helpers for callers =====================
 
@@ -392,9 +414,15 @@ public sealed class PaintNotice : Window
     public static string SizeText(long bytes) =>
         bytes >= 1024 * 1024 ? Loc.F("notice.mb", bytes / 1048576.0) : Loc.F("notice.kb", Math.Max(1, bytes / 1024.0));
 
+#if MAC
+    public static void OpenFile(string path) => MacNative.Open(path);
+    public static void ShowInFolder(string path) => MacNative.Reveal(path);
+#else
     public static void OpenFile(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { } }
     public static void ShowInFolder(string path) { try { Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { } }
+#endif
 
+#if !MAC
     // ===================== native =====================
 
     const int GWL_EXSTYLE = -20, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x00000080;
@@ -408,6 +436,7 @@ public sealed class PaintNotice : Window
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
 
+#endif
     /// <summary>Countdown that can pause (hover) and reports the remaining fraction for the paint line.</summary>
     sealed class DispatcherTimerLite
     {
@@ -446,13 +475,20 @@ public static class QuietState
         if (Override is Level o) return o;
         try
         {
+#if !MAC
             // 2 = busy (fullscreen app), 3 = fullscreen Direct3D game/video, 4 = presentation mode → nothing pops up
             if (SHQueryUserNotificationState(out int s) == 0 && s is 2 or 3 or 4) return Level.Silent;
+#endif
         }
         catch { }
+#if MAC
+        return Level.Normal; // macOS keeps other windows away from full-screen apps by itself
+#else
         return FocusAssistOn() ? Level.ImportantOnly : Level.Normal;
+#endif
     }
 
+#if !MAC
     /// <summary>
     /// Do Not Disturb / Focus Assist (Windows 10/11). There is no public API; this reads the shell's WNF state
     /// "quiet hours profile" (0 = off, 1 = priority only, 2 = alarms only). Any failure counts as off.
@@ -472,4 +508,5 @@ public static class QuietState
     [StructLayout(LayoutKind.Sequential)] struct WNF_STATE_NAME { public uint Data0, Data1; }
     [DllImport("ntdll.dll")] static extern int NtQueryWnfStateData(ref WNF_STATE_NAME name, IntPtr typeId, IntPtr scope, out uint changeStamp, ref int buffer, ref int bufferSize);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+#endif
 }

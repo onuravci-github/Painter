@@ -17,17 +17,17 @@ public partial class MainWindow
         var ring = new Ellipse { Width = 2 * R + 8, Height = 2 * R + 8, Stroke = U.Line, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 3 } };
         var ball = new Ellipse { Width = 2 * R * 0.72, Height = 2 * R * 0.72 };
         var sun = new Grid { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
-        sun.Children.Add(new Ellipse { Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0xC8, 0x3D)), Stroke = Brushes.White, StrokeThickness = 2.5,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Opacity = 0.35 } });
+        sun.Children.Add(new Ellipse { Fill = new SolidColorBrush(WColor.FromRgb(0xFF, 0xC8, 0x3D)), Stroke = Brushes.White, StrokeThickness = 2.5,
+            Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 1, Opacity = 0.35 } });
         root.Children.Add(ring); root.Children.Add(ball); root.Children.Add(sun);
 
         void Show(float lx, float ly)
         {
             // preview sphere: the light side is lit, the other side is in shadow
-            var g = new RadialGradientBrush { GradientOrigin = new Point(0.5 + lx * 0.38, 0.5 - ly * 0.38), Center = new Point(0.5 + lx * 0.18, 0.5 - ly * 0.18), RadiusX = 0.75, RadiusY = 0.75 };
-            g.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF), 0));
-            g.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(0x8F, 0xB4, 0xFF), 0.35));
-            g.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(0x2B, 0x4A, 0x9A), 1));
+            var g = U.Radial(0.5 + lx * 0.38, 0.5 - ly * 0.38, 0.5 + lx * 0.18, 0.5 - ly * 0.18, 0.75);
+            g.GradientStops.Add(new GradientStop(WColor.FromRgb(0xFF, 0xFF, 0xFF), 0));
+            g.GradientStops.Add(new GradientStop(WColor.FromRgb(0x8F, 0xB4, 0xFF), 0.35));
+            g.GradientStops.Add(new GradientStop(WColor.FromRgb(0x2B, 0x4A, 0x9A), 1));
             ball.Fill = g;
             sun.Margin = new Thickness(S / 2 + lx * R - 11, S / 2 - ly * R - 11, 0, 0);
         }

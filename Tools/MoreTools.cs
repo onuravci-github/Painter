@@ -292,7 +292,12 @@ public sealed class CollageTool : Tool
         var c = D.Collage.Cells[i];
         wheelBefore ??= D.Capture();
         wheelName = Loc.T(p.Shift ? "tool.collage_rotate" : "tool.collage_zoom");
-        if (p.Shift) c.Rot = NormDeg(c.Rot + Math.Sign(delta) * 5);
+        if (p.Shift) c.Rot = NormDeg(c.Rot +
+#if MAC
+            delta / 24f); // a wheel step is 5°, a trackpad sends many small ones
+#else
+            Math.Sign(delta) * 5);
+#endif
         else c.Zoom = Math.Clamp(c.Zoom * MathF.Pow(1.0016f, delta), 1f, 6f);
         Refresh(c);
         wheelCommit.Stop(); wheelCommit.Start();

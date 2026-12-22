@@ -64,7 +64,7 @@ public partial class MainWindow
     {
         DrawRow.Children.Clear();
         stripTools.Clear();
-        ToggleButton Add(System.Windows.Media.Imaging.BitmapSource art, string icon, string tip, Action click, Func<bool> on)
+        ToggleButton Add(BitmapSource art, string icon, string tip, Action click, Func<bool> on)
         {
             FrameworkElement content = art != null ? new Image { Source = art, Width = 34, Height = 34, Stretch = Stretch.Uniform } : Icons.Get(icon, 22);
             if (art != null) RenderOptions.SetBitmapScalingMode(content, BitmapScalingMode.HighQuality);
@@ -117,8 +117,8 @@ public partial class MainWindow
     {
         if (SelRow == null) return;
         SelRow.Children.Clear();
-        var c = (Theme.Current.B("Card") as SolidColorBrush)?.Color ?? Colors.White;
-        SelBar.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, c.R, c.G, c.B));
+        var c = (Painter.Theme.Current.B("Card") as SolidColorBrush)?.Color ?? Colors.White;
+        SelBar.Background = new SolidColorBrush(WColor.FromArgb(230, c.R, c.G, c.B));
         ToggleButton Tg(string icon, string tip, bool on, Action a)
         {
             var b = new ToggleButton { Style = U.S("RTool"), Content = Icons.Get(icon, 19), ToolTip = tip, IsChecked = on };
@@ -295,7 +295,7 @@ public partial class MainWindow
 
     void ApplyTheme(Theme t)
     {
-        Theme.Apply(t);
+        Painter.Theme.Apply(t);
         Settings.Theme = t.Id; Settings.Save();
         colorPop = null;
         UpdateLayersBg();
@@ -361,7 +361,7 @@ public partial class MainWindow
         m.Items.Add(sizes);
         m.Items.Add(new Separator { Style = U.S("MenuSep") });
         m.Items.Add(new MenuItem { Header = new TextBlock { Text = Loc.T("top.theme"), Foreground = U.Sub, FontSize = 12 }, IsEnabled = false });
-        foreach (var t in Theme.All)
+        foreach (var t in Painter.Theme.All)
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             var inner = new Grid();
@@ -372,7 +372,7 @@ public partial class MainWindow
             Grid.SetColumn(m2, 1); Grid.SetColumn(b2, 2);
             inner.Children.Add(a); inner.Children.Add(m2); inner.Children.Add(b2);
             sp.Children.Add(new Border { Width = 42, Height = 18, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), BorderBrush = U.Line, Margin = new Thickness(0, 0, 10, 0), Child = inner, ClipToBounds = true });
-            sp.Children.Add(new TextBlock { Text = t.Name, VerticalAlignment = VerticalAlignment.Center, FontWeight = t == Theme.Current ? FontWeights.SemiBold : FontWeights.Normal });
+            sp.Children.Add(new TextBlock { Text = t.Name, VerticalAlignment = VerticalAlignment.Center, FontWeight = t == Painter.Theme.Current ? FontWeights.SemiBold : FontWeights.Normal });
             var it = new MenuItem { Header = sp };
             var tt = t;
             it.Click += (s, e) => ApplyTheme(tt);

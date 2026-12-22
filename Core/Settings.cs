@@ -22,7 +22,7 @@ public sealed class Settings
     public string Theme = "night";
     public float WandTol = 0.2f;
     public bool WandAll = true;
-    public string Font = "Segoe UI";
+    public string Font = TextRender.Fonts[0];
     public float FontSize = 64;
     public bool Bold, Italic;
     public int Align;
@@ -30,7 +30,11 @@ public sealed class Settings
     public bool ShapeFill = true;
     public bool ShapeStroke = false;
     public bool Magnet = true;
+#if MAC
+    public double UiScale = 1; // Mac screens are given in larger points already
+#else
     public double UiScale = 1.15;
+#endif
     public float LightX = Obj3DInfo.DefLX, LightY = Obj3DInfo.DefLY;
     public bool Grid = false;
     public int GridSize = 50;
