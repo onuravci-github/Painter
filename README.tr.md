@@ -68,6 +68,16 @@ Her şey bilgisayarınızda çalışır; resimleriniz hiçbir yere gönderilmez.
 Modellerin kaynakları ve lisansları yukarıdaki İngilizce tablodadır (SAM 2.1: Apache-2.0, BiRefNet: MIT).
 Modeller `%LOCALAPPDATA%\Creaps\Painter\models` klasörüne kaydedilir.
 
+## Mac'te Painter
+
+- Sürüm sayfasından `Painter-<sürüm>-Mac-arm64.dmg` (Apple Silicon: M1 ve sonrası) ya da `Painter-<sürüm>-Mac-x64.dmg` (Intel) dosyasını indir,
+  aç ve Painter'ı Uygulamalar'a sürükle. macOS 14 veya sonrası gerekir.
+- Painter'ın henüz ücretli Apple sertifikası yok, bu yüzden macOS ilk açılışta durdurur: **Bitti**'yi seç, sonra
+  **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç**. macOS güncellemeden sonra yeniden sorabilir.
+- Çizim, katmanlar, 3B nesneler, kolaj ve dosya biçimleri Windows'takiyle aynıdır; projeler iki sistem arasında taşınabilir.
+- Yapay zekâ araçları, Windows'ta olduğu gibi modellerini ilk kullanımda indirir. Mac'inde çalışırlar, resimlerin hiçbir yere yüklenmez.
+- Ayarlar: `~/Library/Application Support/Creaps/Painter`. Mac sürümü `Mac/` klasöründe (Avalonia, .NET 10); `Mac/package.sh` onu Mac'te paketler.
+
 ## Ayarlar nerede?
 
 | Ne | Nerede |
@@ -88,6 +98,7 @@ Gerekenler: .NET 10 SDK; kurulum dosyası için ayrıca [Creaps Installer](https
 ## Üçüncü parti bileşenler
 
 SkiaSharp (MIT), ONNX Runtime (MIT), DirectML (Microsoft DirectML lisansı), .NET / WPF (MIT) ve yukarıdaki yapay zekâ modelleri.
+Mac sürümü: .NET çalışma ortamı, Avalonia ve HarfBuzzSharp (MIT lisansı), yukarıdaki SkiaSharp ve ONNX Runtime ile Inter yazı tipi (SIL Open Font License 1.1).
 
 ## Lisans
 

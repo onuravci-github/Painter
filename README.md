@@ -72,6 +72,16 @@ Everything runs on your computer; your pictures are never uploaded.
 
 Models are stored in `%LOCALAPPDATA%\Creaps\Painter\models`.
 
+## Painter on a Mac
+
+- Download `Painter-<version>-Mac-arm64.dmg` (Apple Silicon: M1 and later) or `Painter-<version>-Mac-x64.dmg` (Intel) from the release page,
+  open it and drag Painter to Applications. Needs macOS 14 or later.
+- Painter has no paid Apple certificate yet, so macOS stops it the first time: choose **Done**, then
+  **System Settings → Privacy & Security → Open Anyway**. macOS may ask again after an update.
+- Drawing, layers, 3D objects, collage and file formats are the same as on Windows, and projects can be moved between the two.
+- The AI tools download their models the first time you use them, as on Windows. They run on your Mac; pictures are not uploaded.
+- Settings: `~/Library/Application Support/Creaps/Painter`. The Mac version is in `Mac/` (Avalonia, .NET 10); `Mac/package.sh` builds it on a Mac.
+
 ## Where settings are kept
 
 | What | Where |
@@ -100,6 +110,7 @@ Or by hand: `dotnet publish Painter.csproj -c Release -o App`.
 | [DirectML](https://github.com/microsoft/DirectML) redistributable | Microsoft DirectML license |
 | .NET / WPF | MIT |
 | AI models | see the table above |
+Mac version: the .NET runtime, Avalonia and HarfBuzzSharp (MIT licence), SkiaSharp and ONNX Runtime as above, and the font Inter (SIL Open Font License 1.1).
 
 ## License
 
