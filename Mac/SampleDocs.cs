@@ -10,6 +10,7 @@ namespace Painter;
 /// </summary>
 static class SampleDocs
 {
+    public static SKBitmap Picture(int w, int h) => Photo(w, h, 1);
     static SKBitmap Photo(int w, int h, int seed)
     {
         var b = Pix.New(w, h);
@@ -22,13 +23,13 @@ static class SampleDocs
 
     static void Draw(Doc d, BrushKind k, SKColor color, float size, float opacity, params float[] xy)
     {
-        var st = Stroke.Begin(d, k, color, size, opacity);
+        var st = Stroke.Begin(d, k, color, size, opacity); double ms = 0; // the ink pen follows the speed of the hand
         for (int i = 0; i + 1 < xy.Length; i += 2)
         {
             var p = new SKPoint(xy[i], xy[i + 1]);
-            if (i == 0) { st.Add(p); continue; }
+            if (i == 0) { st.Add(p, 0); continue; }
             var o = new SKPoint(xy[i - 2], xy[i - 1]); int n = (int)Math.Max(1, SKPoint.Distance(o, p) / 6);
-            for (int j = 1; j <= n; j++) st.Add(o + new SKPoint((p.X - o.X) * j / n, (p.Y - o.Y) * j / n));
+            for (int j = 1; j <= n; j++) st.Add(o + new SKPoint((p.X - o.X) * j / n, (p.Y - o.Y) * j / n), ms += 8);
         }
         st.End();
     }
@@ -41,7 +42,7 @@ static class SampleDocs
         ("brushes", () =>
         {
             var d = Doc.Blank(480, 320, SKColors.White); int i = 0;
-            foreach (var k in new[] { BrushKind.Brush, BrushKind.Marker, BrushKind.Calligraphy })
+            foreach (var k in new[] { BrushKind.Brush, BrushKind.Marker, BrushKind.Ink })
             { float y = 40 + i++ * 52; Draw(d, k, SKColor.FromHsv(i * 60, 80, 80), k == BrushKind.Pencil ? 4 : 24, BrushDefs.DefOpacity(k), 40, y, 160, y + 24, 300, y - 12, 440, y + 10); }
             Draw(d, BrushKind.Eraser, SKColors.Black, 18, 1, 240, 20, 250, 300);
             return d;
@@ -49,7 +50,7 @@ static class SampleDocs
         ("random textures", () =>
         {
             var d = Doc.Blank(480, 340, SKColors.White); int i = 0;
-            foreach (var k in new[] { BrushKind.Oil, BrushKind.Pencil, BrushKind.Watercolor, BrushKind.Pastel, BrushKind.Spray })
+            foreach (var k in new[] { BrushKind.WetPaint, BrushKind.Pencil, BrushKind.Watercolor, BrushKind.Airbrush, BrushKind.Blender })
             { float y = 36 + i++ * 62; Draw(d, k, SKColor.FromHsv(i * 60, 80, 80), k == BrushKind.Pencil ? 5 : 26, BrushDefs.DefOpacity(k), 40, y, 160, y + 24, 300, y - 12, 440, y + 10); }
             return d;
         }),

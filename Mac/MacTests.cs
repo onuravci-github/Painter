@@ -18,6 +18,8 @@ namespace Painter;
 /// CREAPS_DATA_DIR must point to an empty folder.
 ///   --enginetest=folder     files, formats, texts, updates, batch resize inside a sandbox folder
 ///   --samples=folder        writes the sample documents · --compare=folder  opens and compares samples written by the other system
+///   --brushes=folder        pictures of every brush · --brushcheck=. rules every brush keeps · --brushspeed=. times on a 48 megapixel picture
+///   --scene=folder          pictures of the 3D scene · --scenespeed=. its speed · --scenetest=folder (2, 3)  works the 3D view with mouse and keyboard · --frametest=folder  the frames in the flat view
 ///   --uitest=folder         works the window with mouse and keyboard, takes a picture of every screen
 ///   --aitest=folder         the AI models in CREAPS_DATA_DIR/local/models on a test picture (no download)
 ///   --menutest=folder       the real menu bar and real key presses on a Mac with a desktop (MacTests.Menu.cs)
@@ -31,8 +33,9 @@ static partial class MacTests
     public static bool TryRun(string[] args, out int code)
     {
         code = 0; string V(string k) => args.FirstOrDefault(a => a.StartsWith(k))?[k.Length..].Trim('"');
-        (string dir, Action<string> run) = V("--enginetest=") is string e ? (e, (Action<string>)Engine) : V("--samples=") is string s ? (s, SampleDocs.Write) : V("--compare=") is string c ? (c, d => SampleDocs.Check(d, Check))
+        (string dir, Action<string> run) = V("--enginetest=") is string e ? (e, (Action<string>)Engine) : V("--scenetest=") is string st3 ? (st3, SceneUi) : V("--scenetest2=") is string st4 ? (st4, SceneUi2) : V("--scenetest3=") is string st5 ? (st5, SceneUi3) : V("--frametest=") is string st6 ? (st6, FrameUi) : V("--scene=") is string sc3 ? (sc3, SceneSheet.Write) : V("--scenespeed=") is string sv ? (sv, _ => Console.WriteLine(SceneSheet.Speed())) : V("--brushes=") is string bs ? (bs, BrushSheet.Write) : V("--brushcheck=") is string bc ? (bc, _ => BrushSheet.Check(Check)) : V("--brushspeed=") is string bv ? (bv, _ => Console.WriteLine(BrushSheet.Speed())) : V("--samples=") is string s ? (s, SampleDocs.Write) : V("--compare=") is string c ? (c, d => SampleDocs.Check(d, Check))
             : V("--uitest=") is string u ? (u, Ui) : V("--aitest=") is string a ? (a, Ai) : V("--getmodels=") is string g ? (g, GetModels) : V("--menutest=") is string m ? (m, MenuTest) : V("--menupart=") is string mp ? (mp, MenuPart) : (null, null);
+        if (run == null && args.Any(a => a.StartsWith("--") && a != "--tray")) { Console.WriteLine("unknown test: " + string.Join(" ", args)); code = 2; return true; } // never opens a window by mistake
         if (run == null) return false;
         if (!AppPaths.IsTestData) { Console.WriteLine("CREAPS_DATA_DIR is not set"); code = 2; return true; }
         try { run(dir); } catch (Exception x) { Check("no exception", false, x); }

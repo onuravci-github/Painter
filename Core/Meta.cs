@@ -9,6 +9,11 @@ namespace Painter;
 public sealed record Obj3DInfo(string Kind, SKColor Color, bool Gloss, float Yaw, float Pitch, float Roll, int Size, PaintTex Paint = null, float LX = Obj3DInfo.DefLX, float LY = Obj3DInfo.DefLY)
 {
     public const float DefLX = -0.417f, DefLY = 0.704f;
+    /// <summary>Depth of the object's center in the 3D scene (document pixels; the canvas is at 0, positive is in front of it).
+    /// NaN: never placed in depth (files before 0.0.5): it stands right in front of the canvas.</summary>
+    public float Z { get; init; } = float.NaN;
+    /// <summary>Widened / flattened: factors along the object's own axes (1, 1, 1: as it was made). Only their ratio counts, the size is in Size.</summary>
+    public System.Numerics.Vector3 St { get; init; } = System.Numerics.Vector3.One;
 }
 
 /// <summary>One paint stroke on a 3D surface (while painting; baked into the texture when done): dabs of the same color/opacity
@@ -20,6 +25,8 @@ public sealed record Paint3D(SKColor Color, float Opacity, bool Erase, float Har
     public byte[] Mask { get; init; }
     /// <summary>Camera distance of the painting view (strokes stored by pre-0.0.3 files used Obj3DRender.LegacyDist).</summary>
     public float Dist { get; init; } = Obj3DRender.Dist;
+    /// <summary>The object's shape while painting (Obj3DInfo.St).</summary>
+    public System.Numerics.Vector3 St { get; init; } = System.Numerics.Vector3.One;
 }
 
 /// <summary>Dab: center and radius on the screen of the painting view (ndc: x right, y up; x = X / (distance − Z)).</summary>
@@ -42,7 +49,9 @@ public static class MetaJson
         if (o == null) return null;
         var s = string.Join("|", o.Kind, C(o.Color), o.Gloss ? "1" : "0", F(o.Yaw), F(o.Pitch), F(o.Roll), o.Size.ToString());
         s += "|" + (o.Paint is { TileCount: > 0 } ? SavePaint(o.Paint) : "");
-        if (o.LX != Obj3DInfo.DefLX || o.LY != Obj3DInfo.DefLY) s += "|" + F(o.LX) + "|" + F(o.LY);
+        if (o.LX != Obj3DInfo.DefLX || o.LY != Obj3DInfo.DefLY || !float.IsNaN(o.Z) || o.St != System.Numerics.Vector3.One) s += "|" + F(o.LX) + "|" + F(o.LY);
+        if (!float.IsNaN(o.Z) || o.St != System.Numerics.Vector3.One) s += "|" + F(o.Z);
+        if (o.St != System.Numerics.Vector3.One) s += "|" + F(o.St.X) + "|" + F(o.St.Y) + "|" + F(o.St.Z);
         return s;
     }
 
@@ -121,7 +130,7 @@ public static class MetaJson
     public static Obj3DInfo LoadObj(string s)
     {
         try { if (string.IsNullOrEmpty(s)) return null; var a = s.Split('|'); a[0] = Kind(a[0]); return new Obj3DInfo(a[0], SKColor.Parse(a[1]), a[2] == "1", P(a[3]), P(a[4]), P(a[5]), int.Parse(a[6]), a.Length > 7 && a[7].Length > 0 ? LoadPaint(a[7], a[0], int.Parse(a[6])) : null,
-            a.Length > 9 ? P(a[8]) : Obj3DInfo.DefLX, a.Length > 9 ? P(a[9]) : Obj3DInfo.DefLY); }
+            a.Length > 9 ? P(a[8]) : Obj3DInfo.DefLX, a.Length > 9 ? P(a[9]) : Obj3DInfo.DefLY) { Z = a.Length > 10 ? P(a[10]) : float.NaN, St = a.Length > 13 ? new(P(a[11]), P(a[12]), P(a[13])) : System.Numerics.Vector3.One }; }
         catch { return null; }
     }
 

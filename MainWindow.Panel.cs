@@ -38,7 +38,8 @@ public partial class MainWindow
         if (IsDrawTool(t)) lastDrawTool = t;
         t = PanelTool;
         // the draw tools are in the strip on the left; the right panel is the text + shapes panel for all of them
-        if (IsDrawTool(t)) ShapesPanel();
+        if (View.V3.On) ScenePanel();
+        else if (IsDrawTool(t)) ShapesPanel();
         else if (t == TCanvas) { CanvasPanel(); colors = false; }
         else if (t == TCollage) { CollagePanel(); colors = false; }
         ColorArea.Visibility = colors ? Visibility.Visible : Visibility.Collapsed;
@@ -141,7 +142,7 @@ public partial class MainWindow
 
     static string BrushIcon(BrushKind k) => k switch
     {
-        BrushKind.Pencil => "pencil", BrushKind.Marker => "highlighter", BrushKind.Calligraphy => "nib", BrushKind.Spray => "spray",
+        BrushKind.Pencil => "pencil", BrushKind.Marker => "highlighter", BrushKind.Ink => "nib", BrushKind.Airbrush => "spray",
         BrushKind.Eraser => "eraser", _ => "brush"
     };
 

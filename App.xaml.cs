@@ -65,6 +65,10 @@ public partial class App : Application
         ModelStore.CleanPartials();
         var w = new MainWindow();
         if (test != null) { w.TestMode = true; w.WindowState = WindowState.Normal; w.Width = 1440; w.Height = 900; w.Left = 20; w.Top = 20; }
+#if LOCAL_TESTS
+        // tests in the background: the window works outside the screen and never takes the keyboard
+        if (test != null && Environment.GetEnvironmentVariable("PAINTER_OFFSCREEN") == "1") { w.Left = -6000; w.ShowActivated = false; w.ShowInTaskbar = false; }
+#endif
         MainWindow = w;
         w.Show();
         if (open != null && File.Exists(open)) _ = w.OpenPath(open);

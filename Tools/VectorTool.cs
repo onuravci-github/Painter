@@ -216,16 +216,17 @@ public sealed class VectorTool : Tool
         return BoxCorners(VecRender.Box(v)).Select(m.MapPoint).ToArray();
     }
 
-    /// <summary>Rotate handle: 30 DIP beyond the top edge's middle (away from the center).</summary>
-    Point RotDip(VecInfo v)
+    /// <summary>The frame on the screen: rotate, leave a copy, and for a new shape a check mark that draws it into its layer. Lines and
+    /// curves show their points instead of a frame.</summary>
+    HandleFrame Shown(VecInfo v)
     {
-        var b = HBox(v);
-        var m = VecRender.RotMatrix(v);
-        var c = Dip(m.MapPoint(new SKPoint(b.MidX, b.MidY))); var top = Dip(m.MapPoint(new SKPoint(b.MidX, b.Top)));
-        Vector dir = top - c;
-        if (dir.Length < 1) dir = new Vector(0, -1); else dir /= dir.Length;
-        return top + dir * 30;
+        var m = VecRender.RotMatrix(v); var b = HBox(v); Point At(float x, float y) => Dip(m.MapPoint(new SKPoint(x, y))); bool line = VecRender.IsLine(v.Kind); float q = line ? (float)(12 / V.DipPerDoc) : 0;
+        var f = new HandleFrame(V, At(b.Left - q, b.Top - q), At(b.Right + q, b.Top - q), At(b.Right + q, b.Bottom + q), At(b.Left - q, b.Bottom + q)) { Bare = line }.With(Side.Top, "f_rotate", Loc.T("frame.rotate")).With(Side.Right, "stamp", Loc.T("frame.stamp_tip"));
+        if (pend.Waiting) f.With(Side.Left, "check", Loc.T("frame.done")); return f;
     }
+    const int StampH = 101, DoneH = 102;
+    int hover = -1;
+    static int Part(int h) => h == RotH ? HandleFrame.Of(Side.Top) : h == StampH ? HandleFrame.Of(Side.Right) : h == DoneH ? HandleFrame.Of(Side.Left) : h;
 
     /// <summary>For tests: rotate handle and center of the selected vector (DIP).</summary>
     internal (Point handle, Point center)? RotHandle()
@@ -233,23 +234,21 @@ public sealed class VectorTool : Tool
         var (ed, v) = Sel();
         if (ed == null) return null;
         var b = HBox(v);
-        return (RotDip(v), Dip(VecRender.RotMatrix(v).MapPoint(new SKPoint(b.MidX, b.MidY))));
+        return (Shown(v).ButtonAt(Side.Top), Dip(VecRender.RotMatrix(v).MapPoint(new SKPoint(b.MidX, b.MidY))));
     }
 
     /// <summary>Handle hit: the point index on a line, 0..7 on a shape, RotH for rotation; otherwise -1.</summary>
     int HitHandle(VecInfo v, Point dip)
     {
-        int best = -1; double bd = HitR + 0.5;
+        int f = Shown(v).Hit(dip); if (f >= HandleFrame.Button) return f == HandleFrame.Of(Side.Top) ? RotH : f == HandleFrame.Of(Side.Right) ? StampH : DoneH;
         if (VecRender.IsLine(v.Kind))
         {
+            int best = -1; double bd = HitR + 0.5;
             for (int i = 0; i < v.Pts.Length; i++) { double dd = Dist(Dip(v.Pts[i]), dip); if (dd < bd) { bd = dd; best = i; } }
-            if (best < 0 && Dist(RotDip(v), dip) < 11) return RotH;
             return best;
         }
+        if (f >= 0) return f;
         var c = Corners(v);
-        for (int i = 0; i < 8; i++) { double dd = Dist(Dip(c[i]), dip); if (dd < bd) { bd = dd; best = i; } }
-        if (best >= 0) return best;
-        if (Dist(RotDip(v), dip) < 11) return RotH;
         // just outside a corner: rotate
         if (!InBox(v, V.DipToDoc(dip), 0))
             for (int i = 0; i < 8; i += 2) { double dd = Dist(Dip(c[i]), dip); if (dd >= HitR && dd < 24) return RotH; }
@@ -413,6 +412,8 @@ public sealed class VectorTool : Tool
             if (ed != null)
             {
                 int h = HitHandle(v, p.Dip);
+                if (h == StampH) { DocOps.Duplicate(D); W.Toast(Loc.T("frame.stamped")); return; }
+                if (h == DoneH) { FinishPending(); return; }
                 if (h == RotH) { Begin(ed, v, Mode.Rotate); hit = h; return; }
                 if (h >= 0) { Begin(ed, v, VecRender.IsLine(v.Kind) ? Mode.Point : Mode.Box); hit = h; return; }
             }
@@ -620,7 +621,8 @@ public sealed class VectorTool : Tool
         {
             var (ed, v) = Sel();
             int h = ed != null ? HitHandle(v, p.Dip) : -1;
-            if (h == RotH) c = Cursors.Hand;
+            if (h != hover) { hover = h; V.Overlay.InvalidateVisual(); }
+            if (h >= RotH) c = Cursors.Hand;
             else if (h >= 0) c = VecRender.IsLine(v.Kind) ? Cursors.Hand : v.Rot == 0 ? BoxCursor(h) : Handles.CursorFor(Dip(BoxCenter(v)), Dip(Corners(v)[h]));
             else
             {
@@ -735,37 +737,13 @@ public sealed class VectorTool : Tool
                 var mid = Dip(new SKPoint((v.Pts[0].X + v.Pts[1].X) / 2, (v.Pts[0].Y + v.Pts[1].Y) / 2));
                 OverlayView.Pill(dc, V, $"{Math.Round(SKPoint.Distance(v.Pts[0], v.Pts[1]))} px", new Point(mid.X, mid.Y + 26));
             }
-            if (mode != Mode.Create) DrawRotHandle(dc, v, Dip(new SKPoint(HBox(v).MidX, HBox(v).Top)));
-            if (mode == Mode.Rotate) { var hb = HBox(v); var bm = Dip(new SKPoint(hb.MidX, hb.Bottom)); OverlayView.Pill(dc, V, $"{Math.Round(rotShown)}°", new Point(bm.X, bm.Y + 26)); }
+            if (mode is Mode.None or Mode.Rotate) Shown(v).Draw(dc, mode == Mode.None && V.HoverIn && hover >= RotH ? Part(hover) : -1, mode == Mode.Rotate ? Part(RotH) : -1, mode == Mode.Rotate ? $"{Math.Round(rotShown)}°" : null);
             return;
         }
         var r = VecRender.Box(v);
-        var cs = Corners(v);
-        var frame = new StreamGeometry();
-        using (var ctx = frame.Open())
-        {
-            ctx.BeginFigure(Dip(cs[0]), false, true);
-            ctx.LineTo(Dip(cs[2]), true, false); ctx.LineTo(Dip(cs[4]), true, false); ctx.LineTo(Dip(cs[6]), true, false);
-        }
-        frame.Freeze();
-        dc.DrawGeometry(null, GuideWhite, frame);
-        dc.DrawGeometry(null, AccentDash, frame);
-        if (mode != Mode.Create) DrawRotHandle(dc, v, Dip(cs[1]));
-        for (int i = 0; i < 8; i++) OverlayView.Handle(dc, Dip(cs[i]), false, i % 2 == 0 ? 10 : 8);
-        double low = cs.Max(q => Dip(q).Y);
-        var mid2 = Dip(BoxCenter(v));
-        if (mode is Mode.Box or Mode.Create)
-            OverlayView.Pill(dc, V, $"{Math.Round(r.Width)} × {Math.Round(r.Height)}", new Point(mid2.X, low + 26));
-        else if (mode == Mode.Rotate)
-            OverlayView.Pill(dc, V, $"{Math.Round(rotShown)}°", new Point(mid2.X, low + 26));
-    }
-
-    void DrawRotHandle(DrawingContext dc, VecInfo v, Point from)
-    {
-        var rp = RotDip(v);
-        dc.DrawLine(OverlayView.AccentPen, from, rp);
-        dc.DrawEllipse(Brushes.White, OverlayView.AccentPen, rp, 6.5, 6.5);
-        dc.DrawEllipse(OverlayView.Accent, null, rp, 2.2, 2.2);
+        string txt = mode is Mode.Box or Mode.Create ? $"{Math.Round(r.Width)} × {Math.Round(r.Height)}" : mode == Mode.Rotate ? $"{Math.Round(rotShown)}°" : null;
+        var f = Shown(v); if (mode is Mode.Create or Mode.Move) f.Buttons.Clear();
+        f.Draw(dc, mode == Mode.None && V.HoverIn ? Part(hover) : -1, mode == Mode.Rotate ? Part(RotH) : mode == Mode.Box ? hit : -1, txt);
     }
 
     // ===================== style =====================

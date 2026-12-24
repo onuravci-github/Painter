@@ -9,15 +9,17 @@ build collages, play with simple 3D objects — and use local AI to select objec
 
 ![Painter](docs/painter-en.png)
 
+![3D](docs/scene-en.png)
+
 ## Features
 
-- **Painting:** pencil, brush, marker, spray, eraser; two colors (left / right mouse button), fill, color picker.
-- **Layers:** add, reorder, hide, opacity, merge; drag pictures in as new layers; transparent canvas. Click any object to select its layer; every object has resize and rotate handles. New shapes and 3D objects go onto the selected layer (or their own layer, if you prefer).
+- **Painting:** round brush, soft airbrush, color blender, wet paint, watercolor, ink pen, marker, pencil, eraser; two colors (left / right mouse button), fill, color picker.
+- **Layers:** add, reorder, hide, opacity, merge; drag pictures in as new layers; transparent canvas. Click any object to select its layer; every object has one clear frame: corners resize, edges widen, round buttons rotate it or stamp a copy. New shapes and 3D objects go onto the selected layer (or their own layer, if you prefer).
 - **Selection:** rectangle, ellipse, lasso, magic wand; move, flip, mirror, cut to a new layer.
 - **Magic select (AI):** hover over an object and click — SAM 2.1 selects it with clean edges.
 - **Remove background (AI):** one click; soft edges; undoable.
 - **Text, shapes and vector drawings** that stay editable.
-- **3D objects:** add simple 3D shapes with real perspective and lighting; move, resize and rotate them with a gizmo, paint on them, move the light.
+- **3D scene:** your canvas stands on a floor and all 3D objects share one space, with correct depth, light and clean shadows. Turn, move and zoom the camera; put shapes on the floor, on the canvas or on each other; turn, tilt, widen and resize them with the buttons around their frame, move them nearer or farther, paint them right there; save the view as a picture.
 - **Collage:** ready-made layouts or a free size; drop photos into cells, then pan, zoom and rotate each one; any background color. Drawing stays inside the cells.
 - **Canvas:** crop, resize, rotate, resample.
 - **Batch resize from Explorer:** select pictures → right-click → *Resize with Painter* (percent or pixels, fit / fill / pad / stretch, format, quality).

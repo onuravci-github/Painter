@@ -21,7 +21,8 @@ public sealed class Settings
     public float FillTol = 0.25f;
     public bool FillAll = true;
     public bool Resample = true;
-    public float Gap3D = 1f;
+    /// <summary>3D view: distance between the spread-out layers (0: all of them on the canvas).</summary>
+    public float LayerGap3D = 0f;
     public int NewW = 1920, NewH = 1080;
     public string NewBg = "white";
     public string Theme = "night";
@@ -95,8 +96,10 @@ public sealed class Settings
     /// <summary>Legacy BrushKind names (also the keys of Sizes / Opacities).</summary>
     static readonly Dictionary<string, string> LegacyBrush = new()
     {
-        ["Kalem"] = "Pencil", ["Firca"] = "Brush", ["Isaret"] = "Marker", ["Sprey"] = "Spray", ["Silgi"] = "Eraser",
-        ["Kaligrafi"] = "Calligraphy", ["Yagli"] = "Oil", ["Sulu"] = "Watercolor",
+        ["Kalem"] = "Pencil", ["Firca"] = "Brush", ["Isaret"] = "Marker", ["Sprey"] = "Airbrush", ["Silgi"] = "Eraser",
+        ["Kaligrafi"] = "Ink", ["Yagli"] = "WetPaint", ["Sulu"] = "Watercolor",
+        // Painter up to 0.0.4
+        ["Spray"] = "Airbrush", ["Calligraphy"] = "Ink", ["Oil"] = "WetPaint",
     };
     /// <summary>Legacy ShapeKind names.</summary>
     static readonly Dictionary<string, string> LegacyShape = new()

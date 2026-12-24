@@ -102,6 +102,12 @@ public sealed class Doc
     }
 
     public SKRect CanvasRect => new(0, 0, W, H);
+    /// <summary>The layer a brush draws on: the active one, or the topmost visible drawing layer if that is an object, text or shape.</summary>
+    public static Layer PlainTarget(Doc d)
+    {
+        static bool Plain(Layer l) => l != null && l.Obj3D == null && l.Text == null && l.Vec == null;
+        return Plain(d.Active) ? d.Active : d.Layers.LastOrDefault(l => Plain(l) && l.Visible);
+    }
     public bool Dirty => Undo.CurrentId != SavedId;
     public int ActiveIndex => Layers.IndexOf(Active);
     public bool Pristine => Undo.CurrentId == 0 && !Undo.CanRedo && FilePath == null && Layers.Count == 1;

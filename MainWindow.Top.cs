@@ -41,7 +41,7 @@ public partial class MainWindow
         undoBtn.Click += (s, e) => { Doc.Undo.Undo(); AfterUndo(); };
         redoBtn = new Button { Style = U.S("TopBtn"), Content = IconLabel("redo", Loc.T("top.redo")) };
         redoBtn.Click += (s, e) => { Doc.Undo.Redo(); AfterUndo(); };
-        btn3D = new ToggleButton { Style = U.S("CatBtn"), Width = 46, Content = Icons.Get("layers", 20), ToolTip = Loc.T("top.view3d_tip") };
+        btn3D = new ToggleButton { Style = U.S("CatBtn"), Width = 46, Content = Icons.Get("cube", 20), ToolTip = Loc.T("top.view3d_tip") };
         btn3D.Click += (s, e) => Toggle3D();
         var theme = new Button { Style = U.S("TopBtn"), MinWidth = 46, Content = Icons.Get("settings", 20), ToolTip = Loc.T("top.settings_tip") };
         theme.Click += (s, e) => ShowThemeMenu(theme);
@@ -75,7 +75,7 @@ public partial class MainWindow
             return b;
         }
         foreach (var k in BrushDefs.All)
-            Add(Art.Brush(k.ToString()), BrushIcon(k), BrushDefs.Name(k) + (k == BrushKind.Eraser ? " (E)" : k == BrushKind.Brush ? " (B)" : ""), () => SelectBrush(k), () => View.Tool == TBrush && TBrush.Kind == k);
+            Add(Art.Brush(k.ToString()), BrushIcon(k), BrushDefs.Name(k) + (k == BrushKind.Eraser ? " (E)" : k == BrushKind.Brush ? " (B)" : "") + (BrushDefs.Tip(k) is string tip ? "\n" + tip : ""), () => SelectBrush(k), () => View.Tool == TBrush && TBrush.Kind == k);
         DrawRow.Children.Add(new Border { Height = 1, Background = U.Line, Margin = new Thickness(4, 3, 8, 8) });
         Add(Art.Brush("Fill"), "bucket", Loc.T("panel.fill") + " (G)", () => SelectTool(TFill), () => View.Tool == TFill);
         Add(null, "pipette", Loc.T("panel.pick") + " (I)", () => SelectTool(TPick), () => View.Tool == TPick);
@@ -163,7 +163,7 @@ public partial class MainWindow
             sep();
             SelRow.Children.Add(BarSlider(Loc.T("panel.brush_size"), 0, 1000, ToS(Settings.Size(kind), 500), v => $"{FromS(v, 500)}px", s => Num(s) is double d ? ToS(Math.Clamp(d, 1, 500), 500) : null,
                 v => { Settings.Sizes[kind.ToString()] = (float)FromS(v, 500); View.Overlay.InvalidateVisual(); }));
-            SelRow.Children.Add(BarSlider(Loc.T("panel.opacity"), 1, 100, Settings.Opacity(kind) * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.Opacities[kind.ToString()] = (float)(v / 100)));
+            SelRow.Children.Add(BarSlider(Loc.T(kind == BrushKind.Blender ? "panel.strength" : "panel.opacity"), 1, 100, Settings.Opacity(kind) * 100, v => Loc.F("main.percent", Math.Round(v)), Num, v => Settings.Opacities[kind.ToString()] = (float)(v / 100)));
         }
         else if (t == TFill)
         {
@@ -229,14 +229,9 @@ public partial class MainWindow
             Btn("mirror", Loc.T("top.mirror_tip"), () => { if (MirrorOps.MirrorCopy(Doc, true) == null) Toast(Loc.T("top.sel_empty")); });
             Sep();
             Btn("invert", Loc.T("main.invert_tip"), () => DocOps.InvertSelection(Doc));
-            Btn("close", Loc.T("main.deselect_tip"), () => DocOps.Deselect(Doc));
         }
         else if (t == TMove && Doc?.Active?.FloatOf != null)
         {
-            var ok = new Button { Style = U.S("FlatBtn"), Content = U.IconText("check", Loc.T("top.place"), 16), Padding = new Thickness(10, 5, 12, 5), Margin = new Thickness(2, 0, 4, 0), ToolTip = Loc.T("top.place_tip") };
-            ok.Click += (s, e) => { FloatOps.Commit(Doc); View.InvalidateAll(); };
-            SelActRow.Children.Add(ok);
-            Sep();
             Btn("fliph", Loc.T("main.flip_h"), () => DocOps.FlipLayer(Doc, true));
             Btn("flipv", Loc.T("main.flip_v"), () => DocOps.FlipLayer(Doc, false));
             Btn("rotcw", Loc.T("main.rotate90"), () => DocOps.RotateLayer(Doc, 90));
@@ -250,6 +245,18 @@ public partial class MainWindow
             Btn("reset", Loc.T("main.reset"), () => DocOps.ResetLayer(Doc));
         }
         PlaceSelActions();
+    }
+
+    /// <summary>Areas of the canvas view under the floating panels (selection bar, layer list, 3D bar): handles keep out of them.</summary>
+    public List<Rect> Covers()
+    {
+        var l = new List<Rect>();
+        foreach (var e in new FrameworkElement[] { SelBar, LayersCard, Bar3D })
+        {
+            if (e == null || e.Visibility != Visibility.Visible || e.ActualWidth < 4) continue;
+            var a = U.At(e, new Point(0, 0), View); var b = U.At(e, new Point(e.ActualWidth, e.ActualHeight), View); l.Add(new Rect(a, b));
+        }
+        return l;
     }
 
     /// <summary>Places the floating action bar below the selection (or the active layer if there is none), or above it if it doesn't fit.</summary>
@@ -273,7 +280,7 @@ public partial class MainWindow
         double cx = (tl.X + br.X) / 2, gap = 12;
         double y = br.Y + gap;
         double topLimit = SelBar.ActualHeight + 24;
-        double pill = View.Tool == TCanvas && TCanvas.Pending != null ? 30 : 0; // don't cover the size bubble above
+        double pill = View.Tool == TCanvas && TCanvas.Pending != null ? 30 : 46; // don't cover the size bubble or the rotate button above
         if (y + sz.Height > hostH - 8) y = tl.Y - gap - pill - sz.Height;   // no room below: put it above
         if (y < topLimit) y = Math.Min(hostH - sz.Height - 12, Math.Max(topLimit, br.Y - sz.Height - gap)); // no room either way: put it inside
         double x = Math.Clamp(cx - sz.Width / 2, 8, Math.Max(8, hostW - sz.Width - 8));

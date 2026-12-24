@@ -70,6 +70,7 @@ public sealed class BrushTool : Tool
         DocOps.SetActive(D, main);
         if (toCanvas) W.Toast(Loc.F("tool.drawing_on_canvas", main.Name));
         bool er = Kind == BrushKind.Eraser;
+        if (obj != null && Kind == BrushKind.Blender) { W.Toast(Loc.T("tool.blender_flat")); return; }
         D.Undo.BeginGroup(obj != null ? (er ? Loc.T("otool.erase") : Loc.T("otool.paint")) : BrushDefs.Name(Kind)); grouped = true;
         bool line = p.Shift && lastEnd != null;
         if (obj != null)
@@ -82,7 +83,7 @@ public sealed class BrushTool : Tool
             plainT = plain;
             st = Stroke.Begin(D, Kind, W.Color, Size, Opacity);
             if (line) st.Line(lastEnd.Value, p.Doc); else st.Add(p.Doc);
-            if (Kind == BrushKind.Spray) spray.Start();
+            if (Kind == BrushKind.Airbrush) spray.Start();
             Attach(line ? lastEnd.Value : p.Doc, p.Doc);
         }
         lastDoc = p.Doc;
@@ -91,7 +92,7 @@ public sealed class BrushTool : Tool
     /// <summary>If a stroke in progress on the canvas reaches a 3D object, start painting that object too (checked along the a→b path).</summary>
     void Attach(SKPoint a, SKPoint b)
     {
-        if (p3 != null || plainT == null) return;
+        if (p3 != null || plainT == null || Kind == BrushKind.Blender) return;
         float len = SKPoint.Distance(a, b), step = Math.Max(2f, Size * 0.25f);
         int n = Math.Clamp((int)(len / step), 0, 200);
         for (int i = 0; i <= n; i++)
@@ -230,16 +231,10 @@ public sealed class SelectTool : Tool
     bool ShowHandles => D?.Sel != null && !drag && Shape != SelShape.Magic;
     SKRect SelBox => D.Sel.Bounds;
     Point SH(int i) => V.DocToDip(Handles.At(SelBox, i));
-    Point SRot() { var t = SH(1); return new Point(t.X, t.Y - 30); }
-    bool SelSmall() => Dist(SH(0), SH(4)) < 44;
-    int SelHit(Point dip)
-    {
-        if (!ShowHandles || SelBox.IsEmpty) return -1;
-        if (Dist(dip, SRot()) < 11) return 9;
-        bool small = SelSmall();
-        for (int i = 0; i < 8; i++) { if (small && i % 2 == 1) continue; if (Dist(dip, SH(i)) < 9) return i; }
-        return -1;
-    }
+    HandleFrame Shown() => new HandleFrame(V, SH(0), SH(2), SH(4), SH(6)) { Dashed = true }.With(Side.Top, "f_rotate", Loc.T("frame.rotate")).With(Side.Right, "stamp", Loc.T("frame.stamp_tip")).With(Side.Left, "check", Loc.T("main.deselect_tip"));
+    /// <summary>0..7: a handle, Button + side: a round button, -1: none.</summary>
+    int SelHit(Point dip) => !ShowHandles || SelBox.IsEmpty ? -1 : Shown().Hit(dip);
+    int hover = -1;
 
     // pressed inside the selection: if dragged, the selected area is moved; if released without dragging, nothing changes
     bool pendingMove; SKPoint pendDoc; Point pendDip;
@@ -251,11 +246,13 @@ public sealed class SelectTool : Tool
         pendingMove = false;
         // handle on the selection frame: lift the selected area, resize / rotate
         int sh = !p.Shift && !p.Alt && W != null ? SelHit(p.Dip) : -1;
+        if (sh == HandleFrame.Of(Side.Left)) { DocOps.Deselect(D); V.Overlay.InvalidateVisual(); return; }
         if (sh >= 0)
         {
             if (FloatOps.Lift(D) == null) { W.Toast(FloatOps.Why); return; }
             W.SelectTool(W.TMove);
-            W.TMove.BeginHandle(p, sh);
+            if (sh == HandleFrame.Of(Side.Right)) { FloatOps.Stamp(D); W.Toast(Loc.T("frame.stamped")); return; }
+            W.TMove.BeginHandle(p, sh >= HandleFrame.Button ? 9 : sh);
             return;
         }
         // grab inside the selection and drag: move the selected area (like in Paint)
@@ -298,7 +295,8 @@ public sealed class SelectTool : Tool
         if (!drag)
         {
             int h = SelHit(p.Dip);
-            var nc = h == 9 ? Cursors.Hand : h >= 0 ? Handles.CursorFor(V.DocToDip(new SKPoint(SelBox.MidX, SelBox.MidY)), SH(h))
+            if (h != hover) { hover = h; V.Overlay.InvalidateVisual(); }
+            var nc = h >= HandleFrame.Button ? Cursors.Hand : h >= 0 ? Handles.CursorFor(V.DocToDip(new SKPoint(SelBox.MidX, SelBox.MidY)), SH(h))
                 : D.Sel != null && D.Sel.Contains(p.Doc.X, p.Doc.Y) ? Cursors.SizeAll : Cursors.Cross;
             if (nc != cur) { cur = nc; V.UpdateCursor(); }
             return;
@@ -352,14 +350,7 @@ public sealed class SelectTool : Tool
         if (!drag)
         {
             if (!ShowHandles || SelBox.IsEmpty) return;
-            var thin = new Pen(OverlayView.Accent, 1) { DashStyle = new DashStyle(new[] { 1.0, 3.0 }, 0) };
-            dc.DrawRectangle(null, thin, new Rect(SH(0), SH(4)));
-            var rp = SRot();
-            dc.DrawLine(OverlayView.AccentPen, SH(1), rp);
-            bool small = SelSmall();
-            for (int i = 0; i < 8; i++) { if (small && i % 2 == 1) continue; OverlayView.Handle(dc, SH(i)); }
-            dc.DrawEllipse(Brushes.White, OverlayView.AccentPen, rp, 6.5, 6.5);
-            dc.DrawEllipse(OverlayView.Accent, null, rp, 2.2, 2.2);
+            Shown().Draw(dc, V.HoverIn ? hover : -1);
             return;
         }
         var pen = new Pen(OverlayView.Accent, 1.5) { DashStyle = new DashStyle(new[] { 3.0, 2.0 }, 0) };

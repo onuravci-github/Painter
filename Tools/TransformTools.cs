@@ -61,35 +61,27 @@ public sealed class MoveTool : Tool
     Point HDip(Fr f, int i) => V.DocToDip(f.M.MapPoint(Handles.At(f.B, i)));
     Point CDip(Fr f) => V.DocToDip(f.M.MapPoint(new SKPoint(f.B.MidX, f.B.MidY)));
 
-    Point RotDip(Fr f)
+    /// <summary>The frame on the screen with its buttons. A moved piece of a picture: dashed, with a check mark to put it down.</summary>
+    HandleFrame Shown(Fr f)
     {
-        var top = HDip(f, 1); var c = CDip(f);
-        Vector dir = top - c;
-        if (dir.Length < 1) dir = new Vector(0, -1); else dir /= dir.Length;
-        return top + dir * 30;
+        bool piece = D.Active?.FloatOf != null;
+        var h = new HandleFrame(V, HDip(f, 0), HDip(f, 2), HDip(f, 4), HDip(f, 6)) { Dashed = piece }.With(Side.Top, "f_rotate", Loc.T("frame.rotate")).With(Side.Right, "stamp", Loc.T("frame.stamp_tip"));
+        if (piece) h.With(Side.Left, "check", Loc.T("top.place_tip")); return h;
     }
 
-    bool SmallOnScreen(Fr f) => Dist(HDip(f, 0), HDip(f, 4)) < 44;
-
+    /// <summary>0..7: a handle, 9: rotate, 10: stamp, 11: put down, -1: none.</summary>
     int Hit(Fr f, Point dip)
     {
         if (f.Empty) return -1;
-        if (Dist(dip, RotDip(f)) < 11) return 9;
-        bool small = SmallOnScreen(f);
-        for (int i = 0; i < 8; i++)
-        {
-            if (small && i % 2 == 1) continue;
-            if (Dist(dip, HDip(f, i)) < 9) return i;
-        }
+        int h = Shown(f).Hit(dip); if (h >= HandleFrame.Button) return h == HandleFrame.Of(Side.Top) ? 9 : h == HandleFrame.Of(Side.Right) ? 10 : 11;
+        if (h >= 0) return h;
         // just outside a corner: rotate (like common editors)
         if (!Inside(f, V.DipToDoc(dip)))
-            for (int i = 0; i < 8; i += 2)
-            {
-                double dd = Dist(dip, HDip(f, i));
-                if (dd >= 9 && dd < 24) return 9;
-            }
+            for (int i = 0; i < 8; i += 2) { double dd = Dist(dip, HDip(f, i)); if (dd >= 10 && dd < 24) return 9; }
         return -1;
     }
+    static int Shown(int h) => h < 0 || h == 8 ? -1 : h == 9 ? HandleFrame.Of(Side.Top) : h == 10 ? HandleFrame.Of(Side.Right) : h == 11 ? HandleFrame.Of(Side.Left) : h;
+    int hover = -1;
 
     static bool Inside(Fr f, SKPoint doc) => !f.Empty && f.M.TryInvert(out var inv) && f.B.Contains(inv.MapPoint(doc));
 
@@ -111,6 +103,8 @@ public sealed class MoveTool : Tool
         }
         var l = D.Active; var f = Frame(l);
         int h = l != null && l.Visible ? Hit(f, p.Dip) : -1;
+        if (h == 10) { if (l.FloatOf != null) FloatOps.Stamp(D); else DocOps.Duplicate(D); W?.Toast(Loc.T("frame.stamped")); return; }
+        if (h == 11) { FloatOps.Commit(D); V.InvalidateAll(); V.Overlay.InvalidateVisual(); return; }
         if (h < 0)
         {
             // click-select across layers: the topmost visible layer drawn under the click (the paper/background doesn't count);
@@ -142,7 +136,7 @@ public sealed class MoveTool : Tool
     internal (Point handle, Point center)? RotHandle()
     {
         var f = Frame(D.Active);
-        return f.Empty ? null : (RotDip(f), CDip(f));
+        return f.Empty ? null : (Shown(f).ButtonAt(Side.Top), CDip(f));
     }
 
     static float Angle(SKMatrix m) => MathF.Atan2(m.SkewY, m.ScaleX) * 180 / MathF.PI;
@@ -153,7 +147,8 @@ public sealed class MoveTool : Tool
         {
             var f = Frame(D.Active);
             int h = D.Active?.Visible == true ? Hit(f, p.Dip) : -1;
-            var nc = h == 9 ? Cursors.Hand : h >= 0 ? Handles.CursorFor(CDip(f), HDip(f, h)) : Cursors.SizeAll;
+            if (h != hover) { hover = h; V.Overlay.InvalidateVisual(); }
+            var nc = h >= 9 ? Cursors.Hand : h >= 0 ? Handles.CursorFor(CDip(f), HDip(f, h)) : Cursors.SizeAll;
             if (nc != cur) { cur = nc; V.UpdateCursor(); }
             return;
         }
@@ -254,26 +249,14 @@ public sealed class MoveTool : Tool
     {
         var l = D.Active; var f = Frame(l);
         if (f.Empty || !l.Visible) return;
-        var c = new[] { HDip(f, 0), HDip(f, 2), HDip(f, 4), HDip(f, 6) };
-        var g = new StreamGeometry();
-        using (var ctx = g.Open()) { ctx.BeginFigure(c[0], false, true); ctx.LineTo(c[1], true, false); ctx.LineTo(c[2], true, false); ctx.LineTo(c[3], true, false); }
-        dc.DrawGeometry(null, OverlayView.AccentPen, g);
-        var rp = RotDip(f);
-        dc.DrawLine(OverlayView.AccentPen, HDip(f, 1), rp);
-        bool small = SmallOnScreen(f);
-        for (int i = 0; i < 8; i++) { if (small && i % 2 == 1) continue; OverlayView.Handle(dc, HDip(f, i)); }
-        dc.DrawEllipse(Brushes.White, OverlayView.AccentPen, rp, 6.5, 6.5);
-        dc.DrawEllipse(OverlayView.Accent, null, rp, 2.2, 2.2);
+        string txt = null;
         if (drag >= 0 && drag != 8)
         {
             var m = f.M;
-            var db = m.MapRect(f.B);
-            string txt = drag == 9
-                ? $"{Math.Round(VectorTool.NormDeg(rotShown))}°"
+            txt = drag == 9 ? $"{Math.Round(VectorTool.NormDeg(rotShown))}°"
                 : $"{Math.Round(f.B.Width * Math.Sqrt(m.ScaleX * m.ScaleX + m.SkewY * m.SkewY))} × {Math.Round(f.B.Height * Math.Sqrt(m.SkewX * m.SkewX + m.ScaleY * m.ScaleY))}";
-            var bottom = V.DocToDip(new SKPoint(db.MidX, db.Bottom));
-            OverlayView.Pill(dc, V, txt, new Point(bottom.X, bottom.Y + 22));
         }
+        Shown(f).Draw(dc, drag >= 0 || !V.HoverIn ? -1 : Shown(hover), drag == 8 ? -1 : Shown(drag), txt);
     }
 
     public override bool Key(Key k, ModifierKeys m)

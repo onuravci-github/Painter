@@ -29,7 +29,7 @@ public sealed class OverlayView : DrawnElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        if (V?.Doc == null || V.V3.Visible) { ants.Stop(); return; }
+        if (V?.Doc == null || V.V3.Visible) { ants.Stop(); if (V?.Doc != null) V.V3.Overlay(dc); return; }
         var sel = V.Doc.Sel;
         if (sel != null)
         {

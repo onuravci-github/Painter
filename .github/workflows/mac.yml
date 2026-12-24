@@ -31,6 +31,12 @@ jobs:
       - name: Mouse, keyboard and pictures of every screen (English)
         if: always()
         run: CREAPS_DATA_DIR=$RUNNER_TEMP/d4 PAINTER_LANG=en ./test-app/Painter --uitest=$RUNNER_TEMP/shots/en
+      - name: Brushes and the 3D scene
+        if: always()
+        run: |
+          t() { CREAPS_DATA_DIR=$RUNNER_TEMP/$1 PAINTER_LANG=tr ./test-app/Painter $2 || bad=1; }
+          t b1 --brushcheck=. ; t b2 --brushes=$RUNNER_TEMP/shots/brushes ; t s1 --scenetest=$RUNNER_TEMP/shots/scene ; t s2 --scenetest2=$RUNNER_TEMP/shots/scene ; t s3 --scenetest3=$RUNNER_TEMP/shots/scene ; t s6 --frametest=$RUNNER_TEMP/shots/frames ; t s4 --brushspeed=. ; t s5 --scenespeed=.
+          exit ${bad:-0}
       - name: The real menu bar and real key presses
         if: always()
         run: |

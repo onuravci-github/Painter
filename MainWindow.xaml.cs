@@ -50,7 +50,7 @@ public partial class MainWindow : Window
         if (SKColor.TryParse(Settings.Color, out var c)) color1 = c;
         if (SKColor.TryParse(Settings.Color2 ?? "", out var c2)) color2 = c2;
         if (Enum.TryParse<BrushKind>(Settings.Brush, out var bk)) TBrush.Kind = bk;
-        View.V3.Gap = Settings.Gap3D;
+        View.V3.Gap = Settings.LayerGap3D;
 
         BuildTop();
         TransToggle.Click += (s, e) => SetTransparent(TransToggle.IsChecked == true);
@@ -70,6 +70,7 @@ public partial class MainWindow : Window
 #endif
         View.V3.Exited += () => { btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; };
         View.V3.Picked += () => RefreshLayers();
+        View.V3.Changed += () => { SyncBar3D(); if (View.V3.On) BuildOptions(); };
         toastTimer.Tick += (s, e) => HideToast();
         // hovering the notice keeps it open
         ToastBox.MouseEnter += (s, e) => toastTimer.Stop();
@@ -101,7 +102,7 @@ public partial class MainWindow : Window
         CancelText();
         pendingName = null;
         if (old != null) { old.StructureChanged -= OnStructure; old.SelectionChanged -= OnSelection; old.Undo.Changed -= OnUndoChanged; old.PixelsChanged -= OnPixels; }
-        if (View.V3.Visible) { View.V3.Visible = false; View.V3.Animating = false; btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; }
+        if (View.V3.Visible) { View.V3.Close(); btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; }
         Doc = d;
         d.StructureChanged += OnStructure; d.SelectionChanged += OnSelection; d.Undo.Changed += OnUndoChanged; d.PixelsChanged += OnPixels;
         View.SetDoc(d);
@@ -147,8 +148,9 @@ public partial class MainWindow : Window
     {
         if (t != TText) CommitText();
         if (t != TMove && FloatOps.Commit(Doc)) View.InvalidateAll();
-        if (View.V3.Visible) View.V3.Exit();
+        if (View.V3.On && !Works3D(t)) Leave3D();
         if (t == TPick && View.Tool != TPick) beforePick = View.Tool;
+        if (View.V3.On && t is not Obj3DTool) View.V3.Arm(null);
         View.SetTool(t);
         BuildOptions();
     }
@@ -191,30 +193,6 @@ public partial class MainWindow : Window
     }
 
     void UpdateZoomText() => zoomText.Text = Loc.F("main.percent", Math.Round(View.ZoomPercent * 100));
-
-    void BuildBar3D()
-    {
-        Bar3DRow.ToolTip = Loc.T("main.view3d_help");
-        Bar3DRow.Children.Add(new ContentControl { Content = Icons.Get("gap", 17), Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), ToolTip = Loc.T("main.layer_gap") });
-        var sl = new Slider { Width = 130, Minimum = 0.2, Maximum = 2.5, Value = Settings.Gap3D, VerticalAlignment = VerticalAlignment.Center };
-        sl.ValueChanged += (s, e) => { View.V3.Gap = (float)sl.Value; Settings.Gap3D = (float)sl.Value; View.InvalidateAll(); };
-        Bar3DRow.Children.Add(sl);
-        var close = U.IconBtn("close", Loc.T("main.close3d_tip"), Toggle3D, 17);
-        close.Margin = new Thickness(8, 0, 0, 0);
-        Bar3DRow.Children.Add(close);
-    }
-
-    public void Toggle3D()
-    {
-        if (View.V3.On) { View.V3.Exit(); btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; }
-        else
-        {
-            CommitText();
-            TCanvas.CancelPending(); // the frame is invisible in 3D: don't let it crop unseen
-            View.V3.Enter(); btn3D.IsChecked = true; Bar3D.Visibility = Visibility.Visible;
-        }
-        BuildSelActions();
-    }
 
     // ===================== color =====================
 
@@ -454,7 +432,7 @@ public partial class MainWindow : Window
             case Key.Enter:
                 if (FloatOps.Commit(Doc)) View.InvalidateAll();
                 else if (key == Key.Enter) return;
-                else if (View.V3.Visible) Toggle3D();
+                else if (View.V3.Visible) { if (!View.V3.Escape()) Toggle3D(); }
                 else if (Doc.Sel != null) DocOps.Deselect(Doc);
                 else return;
                 break;

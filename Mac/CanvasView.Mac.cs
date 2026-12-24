@@ -11,8 +11,9 @@ public sealed partial class CanvasView
         base.OnInitialized();
         PointerTouchPadGestureMagnify += (_, e) =>
         {
-            if (Doc == null || V3.Visible) return;
+            if (Doc == null) return;
             e.Handled = true;
+            if (V3.Visible) { V3.Zoom((float)Math.Clamp(1 + (e.Delta.X != 0 ? e.Delta.X : e.Delta.Y), 0.5, 2)); return; }
             ZoomBy(e.GetPosition(this), e.Delta.X != 0 ? e.Delta.X : e.Delta.Y);
         };
     }

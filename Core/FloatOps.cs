@@ -55,6 +55,17 @@ public static class FloatOps
         return L;
     }
 
+    /// <summary>Stamp: draws the moved piece into its layer and keeps holding it, so it can be put down again somewhere else.</summary>
+    public static bool Stamp(Doc d)
+    {
+        var f = d?.Layers.FirstOrDefault(l => l.FloatOf != null); var t = f?.FloatOf; if (t == null || !d.Layers.Contains(t) || !Plain(t) || !t.Visible || !f.Visible || !t.Xf.TryInvert(out var inv)) return false;
+        var before = d.Capture(); var m = DocOps.Mul(inv, f.Xf); var cur = new SKRectI(0, 0, t.Bmp.Width, t.Bmp.Height);
+        var nr = t.IsBackground ? cur : SKRectI.Union(cur, Pix.Out(m.MapRect(new SKRect(0, 0, f.Bmp.Width, f.Bmp.Height)))); if (nr.Width > 16384 || nr.Height > 16384) nr = cur;
+        var nb = Pix.New(nr.Width, nr.Height); Pix.Copy(t.Bmp, cur, nb, -nr.Left, -nr.Top);
+        using (var c = new SKCanvas(nb)) using (var p = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium }) { c.SetMatrix(DocOps.Mul(DocOps.T(-nr.Left, -nr.Top), m)); c.DrawBitmap(f.Bmp, 0, 0, p); }
+        t.Bmp = nb; t.Xf = DocOps.Mul(t.Xf, DocOps.T(nr.Left, nr.Top)); t.TouchAll(); d.Undo.Push(new StateStep(Loc.T("frame.stamp"), before, d.Capture())); d.NotifyAll(); return true;
+    }
+
     public static bool HasFloat(Doc d)
     {
         if (d == null) return false;

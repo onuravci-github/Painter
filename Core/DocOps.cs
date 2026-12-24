@@ -372,6 +372,8 @@ public static unsafe class DocOps
         foreach (var L in d.Layers)
         {
             L.Xf = Mul(m, L.Xf);
+            // resizing the picture resizes the 3D scene with it
+            if (L.Obj3D != null && !float.IsNaN(L.Obj3D.Z)) { float k = MathF.Sqrt(MathF.Abs(m.ScaleX * m.ScaleY - m.SkewX * m.SkewY)); if (MathF.Abs(k - 1) > 1e-4f) L.Obj3D = L.Obj3D with { Z = L.Obj3D.Z * k }; }
             if (L.IsBackground) RebakeBackground(L, w, h);
             else if (bake)
             {

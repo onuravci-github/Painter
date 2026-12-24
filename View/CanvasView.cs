@@ -69,8 +69,8 @@ public sealed partial class CanvasView : DrawnElement
         InvalidateAll();
     }
 
-    void OnPixels(SKRect r) => InvalidateDocRect(r);
-    void OnStructure() { InvalidateAll(); Overlay?.InvalidateVisual(); }
+    void OnPixels(SKRect r) { if (V3.Visible) V3.Pixels(r); else InvalidateDocRect(r); }
+    void OnStructure() { V3.Structure(); InvalidateAll(); Overlay?.InvalidateVisual(); }
     void OnSel() => Overlay?.InvalidateVisual();
 
     public void SetTool(Tool t)
@@ -85,7 +85,7 @@ public sealed partial class CanvasView : DrawnElement
 
     public void UpdateCursor()
     {
-        if (V3.Visible) Cursor = Cursors.Hand;
+        if (V3.Visible) Cursor = V3.Cursor;
         else if (SpaceDown || panning) Cursor = Cursors.SizeAll;
         else Cursor = Tool?.Cursor ?? Cursors.Arrow;
     }
@@ -158,7 +158,7 @@ public sealed partial class CanvasView : DrawnElement
             using var surf = SKSurface.Create(new SKImageInfo(pw, ph, SKColorType.Bgra8888, SKAlphaType.Premul), wb.BackBuffer, wb.BackBufferStride);
             var c = surf.Canvas;
             c.ClipRect(Pix.F(r));
-            if (V3.Visible) V3.Render(c, pw, ph); else DrawScene(c);
+            if (V3.Visible) V3.Draw(c, pw, ph); else DrawScene(c);
             c.Flush();
             wb.AddDirtyRect(new Int32Rect(r.Left, r.Top, r.Width, r.Height));
         }
@@ -202,7 +202,7 @@ public sealed partial class CanvasView : DrawnElement
         return new SKRect(MathF.Round(cr.Left), MathF.Round(cr.Top), MathF.Round(cr.Right), MathF.Round(cr.Bottom));
     }
 
-    void DrawScene(SKCanvas c)
+    internal void DrawScene(SKCanvas c)
     {
         c.Clear(Painter.Theme.Current.Sk("Area"));
         if (Doc == null) return;
@@ -341,7 +341,7 @@ public sealed partial class CanvasView : DrawnElement
     {
         var dip = e.GetPosition(this);
         HoverDoc = DipToDoc(dip); HoverIn = true;
-        if (V3.Visible) { V3.MouseMove(Dev(dip), e.LeftButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed); return; }
+        if (V3.Visible) { V3.MouseMove(Dev(dip), e.LeftButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed); return; }
         if (midRotate) { var mi = Input(e, dip); mi.Left = true; Win.TObj.Move(mi); return; }
         if (panning)
         {
@@ -383,6 +383,7 @@ public sealed partial class CanvasView : DrawnElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        if (V3.Visible) V3.Cancel();
         if (toolDown) { toolDown = false; Tool?.Up(Input(e, e.GetPosition(this))); if (Win != null) Win.UseSecondary = false; ToolDownChanged?.Invoke(); }
         if (panning) { panning = false; UpdateCursor(); }
         if (midRotate)
@@ -394,14 +395,21 @@ public sealed partial class CanvasView : DrawnElement
         }
     }
 
-    protected override void OnMouseLeave(MouseEventArgs e) { HoverIn = false; Overlay?.InvalidateVisual(); Win?.OnHover(); }
+    protected override void OnMouseLeave(MouseEventArgs e) { HoverIn = false; Overlay?.InvalidateVisual(); Win?.OnHover(); if (V3.Visible) InvalidateAll(); }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         if (Doc == null) return;
         e.Handled = true;
         var dev = Dev(e.GetPosition(this));
-        if (V3.Visible) { V3.Wheel(e.Delta); return; }
+        if (V3.Visible)
+        {
+#if MAC
+            // two fingers on a trackpad turn the scene (⌘ or ⌥: zoom, like pinching)
+            if (e.Smooth && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0) { V3.Turn((float)e.Raw.X * 12, (float)e.Raw.Y * 12); return; }
+#endif
+            V3.Wheel(e.Delta); return;
+        }
         if (Tool != null && Tool.Wheel(Input(e, e.GetPosition(this)), e.Delta)) return;
 #if MAC
         // two fingers on a trackpad move the canvas (⌘ or ⌥: zoom, like pinching); a mouse wheel zooms as on Windows

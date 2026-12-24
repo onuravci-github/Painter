@@ -14,10 +14,10 @@ public static partial class Art
     static readonly Dictionary<string, BitmapSource> cache = new();
     static readonly object gate = new();
 
-    public static readonly string[] BrushKeys = { "Marker", "Calligraphy", "Oil", "Watercolor", "Brush", "Pencil", "Eraser", "Pastel", "Spray", "Fill" };
+    public static readonly string[] BrushKeys = { "Brush", "Airbrush", "Blender", "WetPaint", "Watercolor", "Ink", "Marker", "Pencil", "Eraser", "Fill" };
     public static readonly string[] SolidKeys = { "cube", "sphere", "hemisphere", "cone", "pyramid", "cylinder", "capsule", "torus" };
 
-    /// <summary>key: a BrushKind name (Marker, Calligraphy, Oil, Watercolor, Brush, Pencil, Eraser, Pastel, Spray) or "Fill".</summary>
+    /// <summary>key: a BrushKind name or "Fill".</summary>
     public static BitmapSource Brush(string key) => Cached("b:" + key, () => RenderBrush(key));
 
     /// <summary>kind: one of Obj3DRender.Kinds.</summary>
@@ -104,8 +104,8 @@ public static partial class Art
     {
         Action<SKCanvas> draw = key switch
         {
-            "Marker" => Marker, "Calligraphy" => FountainPen, "Oil" => OilBrush, "Watercolor" => WaterBrush, "Brush" => RoundBrush,
-            "Pencil" => Pencil, "Eraser" => Eraser, "Pastel" => Crayon, "Spray" => SprayCan, "Fill" => Bucket, _ => null
+            "Marker" => Marker, "Ink" => FountainPen, "WetPaint" => OilBrush, "Blender" => BlendBrush, "Watercolor" => WaterBrush, "Brush" => RoundBrush,
+            "Pencil" => Pencil, "Eraser" => Eraser, "Airbrush" => SprayCan, "Fill" => Bucket, _ => null
         };
         if (draw == null) return null;
         // 1) measure the bounding box on a large probe canvas
@@ -316,37 +316,21 @@ public static partial class Art
         }
     }
 
-    static void Crayon(SKCanvas c)
+    /// <summary>The blender: a soft round brush whose tip runs from one color into another.</summary>
+    static void BlendBrush(SKCanvas c)
     {
         Diag(c, 36, 36);
-        var wax = H(0xF24A4A); var wrap = H(0xD02C2C); var band = H(0x8E1B1B);
-        // back end
-        Part(c, RR(-8.2f, -37, 8.2f, -24, 2.5f), Dk(wax, .06f), -8.2f, 8.2f);
-        // tip: a short cylinder coming out of the wrapper, then a sharp cone and a small flat nose
-        Part(c, RR(-8.2f, 9, 8.2f, 17.5f, .8f), wax, -8.2f, 8.2f, 1.2f);
-        var tip = Poly(-8.2f, 17, 8.2f, 17, 2.4f, 33.5f, -2.4f, 33.5f);
-        Part(c, tip, wax, -8.2f, 8.2f, 1.2f);
-        using (var sh = StrokeP(Dk(wax, .35f), 1.1f)) c.DrawLine(-8, 17.2f, 8, 17.2f, sh);
-        using (var nose = FillP(Lt(wax, .5f))) c.DrawRect(-2.1f, 31.8f, 4.2f, 1.4f, nose);
-        Gloss(c, -4.4f, 19.5f, 27.5f, 1.8f, 170);
-        Gloss(c, -5f, 11.5f, 14.5f, 1.8f, 150);
-        // paper wrapper (one shade darker than the tip) + thick dark bands
-        Part(c, RR(-9.4f, -27.5f, 9.4f, 11, 1.5f), wrap, -9.4f, 9.4f, 1.1f);
-        using (var bp = FillP(Cyl(-9.4f, 9.4f, band, .6f)))
-        {
-            c.DrawRect(-9.4f, -23.5f, 18.8f, 4.6f, bp);
-            c.DrawRect(-9.4f, 3, 18.8f, 4.6f, bp);
-        }
-        // zigzag along the band edge
-        using (var zz = StrokeP(band, 1.3f))
-        {
-            var z1 = new SKPath(); z1.MoveTo(-9, -17.2f);
-            var z2 = new SKPath(); z2.MoveTo(-9, 1.2f);
-            for (int i = 1; i <= 6; i++) { float x = -9 + i * 3f; z1.LineTo(x, i % 2 == 1 ? -15.2f : -17.2f); z2.LineTo(x, i % 2 == 1 ? -.8f : 1.2f); }
-            c.DrawPath(z1, zz); c.DrawPath(z2, zz);
-        }
-        Gloss(c, -6.6f, -26, 9, 1.6f, 110);
-        using (var o = StrokeP(Line(wrap), 1.1f)) c.DrawRoundRect(-9.4f, -27.5f, 18.8f, 38.5f, 1.5f, 1.5f, o);
+        var wood = H(0x6B4DE0);
+        var h = new SKPath();
+        h.MoveTo(-3.6f, -36); h.QuadTo(0, -41, 3.6f, -36); h.CubicTo(4.8f, -22, 7, -8, 6.4f, -3); h.LineTo(-6.4f, -3); h.CubicTo(-7, -8, -4.8f, -22, -3.6f, -36); h.Close();
+        Part(c, h, wood, -7, 7, 1.3f);
+        Gloss(c, -3.2f, -31, -8, 2f, 140);
+        Part(c, Trap(-4, 6.6f, 7, 8.2f), Silver, -8.2f, 8.2f, 1.2f);
+        using (var cr = StrokeP(Dk(Silver, .35f), 1.1f)) { c.DrawLine(-6.9f, -.8f, 6.9f, -.8f, cr); c.DrawLine(-7.2f, 1.8f, 7.2f, 1.8f, cr); }
+        var br = new SKPath();
+        br.MoveTo(-8, 6); br.CubicTo(-14.5f, 14, -14, 27, -7.5f, 33.5f); br.QuadTo(0, 39.5f, 7.5f, 33.5f); br.CubicTo(14, 27, 14.5f, 14, 8, 6); br.Close();
+        Part(c, br, SKShader.CreateLinearGradient(new SKPoint(-11, 0), new SKPoint(11, 0), new[] { H(0xFF4D6D), H(0xFF9F43), H(0xFFD93D), H(0x4FC3F7), H(0x3A86FF) }, null, SKShaderTileMode.Clamp), Dk(wood, .35f).WithAlpha(215));
+        Gloss(c, -7.5f, 16, 26, 2.4f, 170);
     }
 
     static void SprayCan(SKCanvas c)

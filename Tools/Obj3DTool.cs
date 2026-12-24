@@ -7,50 +7,48 @@ using SkiaSharp;
 
 namespace Painter;
 
-/// <summary>3D shapes: place by dragging (or clicking) on an empty spot; clicking an object selects it and shows the rotation gizmo:
-/// drag inside → any direction like a trackball, colored X/Y/Z rings → a single axis, outer ring (or Shift) → roll.</summary>
+/// <summary>3D shapes: place by dragging (or clicking) on an empty spot; clicking an object selects it. Around it stands the same frame as in
+/// the 3D scene (HandleFrame): corners resize, edges widen, the round buttons turn, tilt and spin it and move it nearer or farther.
+/// Dragging the object moves it, Ctrl+drag (or the middle button) turns it freely.</summary>
 public sealed class Obj3DTool : Tool
 {
     public override string Id => "3d";
     public string Kind = "cube";
     public bool Gloss;
 
-    const float MinSide = 60, ClickSide = 360, MaxRender = 1600;
+    const float MinSide = 60, ClickSide = 360;
+    internal const float MaxRender = 1600;
     /// <summary>Visible radius of the object / box side (Obj3DRender fits the bounding sphere into 86% of the box).</summary>
     const double SilR = 0.43;
 
-    enum Mode { None, Place, Rotate, Move, Scale }
+    enum Mode { None, Place, Rotate, Widen, Move, Scale, Depth }
     Mode mode;
-    /// <summary>Parts of the gizmo: the object's body moves it (Ctrl: free rotation), the rest of the sphere is free rotation
-    /// (trackball), the outer ring rolls, X/Y/Z rings rotate on a single axis, corner handles resize.</summary>
-    enum GizmoPart { None, Free, Roll, X, Y, Z, Body, Scale }
+    /// <summary>Parts around an object: its body (moves it; Ctrl: turns it freely), the square handles, the round buttons.</summary>
+    enum GizmoPart { None, Free, Roll, Tilt, Turn, Depth, Done, Body, Scale }
     GizmoPart gizHover, gizDrag;
-    int scaleCorner;          // grabbed corner handle (0..3: TL, TR, BR, BL of the layer square)
+    int scaleCorner;          // grabbed square handle (0..7, clockwise from the top left)
     SKMatrix xf0;             // layer transform at the start of a move/resize
-    SKPoint downDoc, scaleC;  // press point / resize center (document)
-    float scaleD0;            // distance press point ↔ center
+    SKPoint downDoc, scaleC;  // press point / the corner that stays (document)
     SKMatrix baseXf;          // layer transform of the full-size rendering while rotating (live frames are smaller and scaled up)
     bool renderQueued; readonly System.Diagnostics.Stopwatch sinceRender = new();
     /// <summary>Timings of the last rotation drag (for measurement).</summary>
     public static double LastLiveAvgMs, LastLiveMaxMs, LastFinalMs; public static int LastLiveFrames, LastLiveSide;
     double liveSum, liveMax; int liveN;
-    Vector gizTan;   // when an axis ring is grabbed: the on-screen (dip) shift of a 1 radian rotation
-    bool ringTurn;   // ring facing the screen: rotates with the cursor's angle around the center (like roll)
-    float ringSign;
     /// <summary>Object whose gizmo is hidden after clicking an empty spot (shown again when clicked or when the tool is selected).</summary>
     Layer dismissed;
     bool wasSel;
     bool moved;
     Point downDip, lastDip;
     SKPoint a, b;
-    double lastAng;
-    bool rollMode;
+    double ang0;              // angle of the pointer around the object at the press
+    float turned;             // angle of this drag (shown next to the button)
+    M3 rot0; Obj3DInfo cur0; SKMatrix base0; SKRect box0; float z0;
+    float zNear;              // touching the canvas: in the flat view an object is not pushed behind the picture, it would just vanish
     // rotation
     Layer rl; DocState before; M3 rot; Obj3DInfo cur; SKBitmap live; double degPerDip = 0.5;
     SKMatrix? pendXf; bool pendPainted;
     // 3D object under the mouse
     Layer hot;
-    static int hintCount;
     // placement ghost
     BitmapSource ghost; (string, SKColor, bool, int, float, float) ghostKey;
 
@@ -61,7 +59,8 @@ public sealed class Obj3DTool : Tool
         {
             var g = mode == Mode.None ? gizHover : gizDrag;
             if (mode == Mode.Move || (mode == Mode.None && g == GizmoPart.Body && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))) return Cursors.SizeAll;
-            if (mode == Mode.Scale || (mode == Mode.None && g == GizmoPart.Scale)) return scaleCorner % 2 == 0 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            if (g == GizmoPart.Scale) return Sel() is Layer sl ? Shown(sl).CursorFor(scaleCorner) : Cursors.SizeNWSE;
+            if (g is GizmoPart.Roll or GizmoPart.Tilt or GizmoPart.Turn or GizmoPart.Depth or GizmoPart.Done) return Cursors.Hand;
             if (mode == Mode.None && g == GizmoPart.None && hot != null) return Cursors.SizeAll; // unselected object: dragging moves it
             return mode == Mode.Rotate || (mode == Mode.None && g != GizmoPart.None) ? RotateCursor(V?.Dpi ?? 1) : Cursors.Cross;
         }
@@ -70,8 +69,9 @@ public sealed class Obj3DTool : Tool
     public override void Activate() { hot = null; mode = Mode.None; gizHover = GizmoPart.None; dismissed = null; }
     public override void Deactivate()
     {
-        if (mode == Mode.Rotate) Finish();
+        if (mode is Mode.Rotate or Mode.Widen) Finish();
         else if (mode is Mode.Move or Mode.Scale) EndTransform();
+        else if (mode == Mode.Depth) EndDepth();
         mode = Mode.None; hot = null; rl = null; before = null; live = null;
         CommitPending(null);
     }
@@ -83,6 +83,9 @@ public sealed class Obj3DTool : Tool
     static readonly ConditionalWeakTable<Layer, Layer> pending = new();
 
     static bool Plain(Layer L) => L != null && L.Obj3D == null && L.Text == null && L.Vec == null && L.FloatOf == null;
+
+    /// <summary>The 3D view works with real objects: the waiting ones stay on a layer of their own.</summary>
+    internal static void KeepAll(Doc d) { foreach (var L in d.Layers) pending.Remove(L); }
 
     /// <summary>Is L a new object waiting to be merged into its layer?</summary>
     bool IsPending(Layer L) => L != null && pending.TryGetValue(L, out var t) && D.Layers.Contains(t) && Plain(t);
@@ -259,7 +262,6 @@ public sealed class Obj3DTool : Tool
     {
         if (h == hot) return;
         hot = h;
-        if (h != null) hintCount++;
         V.UpdateCursor();
         V.Overlay.InvalidateVisual();
     }
@@ -273,6 +275,7 @@ public sealed class Obj3DTool : Tool
         // first the selected object's gizmo (the rings extend beyond the object), then the object under the mouse
         var A = Sel();
         var g = A != null ? GizmoHit(A, p.Dip) : GizmoPart.None;
+        if (g == GizmoPart.Done) { CommitPending(null); return; }
         var L = g != GizmoPart.None ? A : HitObj(p.Doc);
         wasSel = A != null;
         // clicking anything other than the waiting new object finishes it (merged into its layer)
@@ -283,44 +286,37 @@ public sealed class Obj3DTool : Tool
         }
         if (L != null && g == GizmoPart.None) g = Inside(L, p.Doc, 0) ? GizmoPart.Body : GizmoPart.Free;
         if (L != null && g == GizmoPart.Body && p.Ctrl) g = GizmoPart.Free;
-        if (L != null && g is GizmoPart.Body or GizmoPart.Scale)
-        {
-            dismissed = null;
-            if (D.Active != L) DocOps.SetActive(D, L);
-            mode = g == GizmoPart.Body ? Mode.Move : Mode.Scale; rl = L; before = D.Capture(); xf0 = L.Xf;
-            gizDrag = g; gizHover = g; hot = L;
-            scaleC = L.Xf.MapPoint(new SKPoint(L.Bmp.Width / 2f, L.Bmp.Height / 2f));
-            scaleD0 = Math.Max(1e-3f, SKPoint.Distance(p.Doc, scaleC));
-            V.UpdateCursor(); V.Overlay.InvalidateVisual();
-            return;
-        }
         if (L != null)
         {
             dismissed = null;
             if (D.Active != L) DocOps.SetActive(D, L);
-            mode = Mode.Rotate; rl = L; before = D.Capture(); cur = L.Obj3D; live = null; rollMode = p.Shift;
-            liveSum = liveMax = 0; liveN = 0; renderQueued = false;
-            gizDrag = g; gizHover = g;
-            (pendPainted, pendXf) = Adopt(L, ref cur);   // applied at the first live render (so it doesn't jump on press)
-            baseXf = pendXf ?? L.Xf;
-            rot = M3.Euler(cur.Yaw, cur.Pitch, cur.Roll);
-            if (g is GizmoPart.X or GizmoPart.Y or GizmoPart.Z)
+            rl = L; hot = L; gizDrag = gizHover = g; xf0 = L.Xf; turned = 0; box0 = FrameBox(L);
+            if (g == GizmoPart.Body) { mode = Mode.Move; before = D.Capture(); }
+            else if (g == GizmoPart.Scale && scaleCorner % 2 == 0)
             {
-                // ring facing the screen (axis pointing at us): the object turns as the cursor circles the center — dragging along the ring always turns the same way
-                var av = rot.Apply(AxisVec(g));
-                ringTurn = MathF.Abs(av.Z) > 0.45f; ringSign = MathF.Sign(av.Z);
-                gizTan = RingTangent(L, g, p.Dip);
+                mode = Mode.Scale; before = D.Capture(); scaleC = L.Xf.MapPoint(Handles.At(box0, (scaleCorner + 4) % 8)); scaleH = L.Xf.MapPoint(Handles.At(box0, scaleCorner));
             }
-            lastAng = Angle(p.Dip);
-            // trackball speed: ~180° when dragging across the object's diameter
-            var xf = pendXf ?? L.Xf;
-            double sc = Math.Sqrt(Math.Abs(xf.ScaleX * xf.ScaleY - xf.SkewX * xf.SkewY));
-            degPerDip = 180.0 / Math.Max(80, 2 * SilR * cur.Size * sc * V.DipPerDoc);
-            hot = L;
+            else if (g == GizmoPart.Depth) { View3D.GiveDepths(D, out before); mode = Mode.Depth; z0 = L.Obj3D.Z; zNear = View3D.TouchDepth(L); }
+            else { BeginTurn(L, p.Dip); if (g == GizmoPart.Scale) mode = Mode.Widen; }
             V.UpdateCursor();
         }
         else { mode = Mode.Place; a = b = p.Doc; }
         V.Overlay.InvalidateVisual();
+    }
+
+    SKPoint scaleH; // the grabbed corner at the press (document)
+
+    /// <summary>Starts changing the object's pose or shape: live pictures from here on.</summary>
+    void BeginTurn(Layer L, Point dip)
+    {
+        mode = Mode.Rotate; rl = L; before = D.Capture(); cur = L.Obj3D; live = null;
+        liveSum = liveMax = 0; liveN = 0; renderQueued = false;
+        (pendPainted, pendXf) = Adopt(L, ref cur);   // applied at the first live render (so it doesn't jump on press)
+        base0 = baseXf = pendXf ?? L.Xf; cur0 = cur;
+        rot0 = rot = M3.Euler(cur.Yaw, cur.Pitch, cur.Roll);
+        ang0 = Angle(dip);
+        // free turning: ~180° when dragging across the object's diameter
+        degPerDip = 180.0 / Math.Max(80, 2 * SilR * cur.Size * Scale(baseXf) * V.DipPerDoc);
     }
 
     double Angle(Point dip) { var c = CenterDip(rl); return Math.Atan2(dip.Y - c.Y, dip.X - c.X) * 180 / Math.PI; }
@@ -361,7 +357,7 @@ public sealed class Obj3DTool : Tool
             if (mode == Mode.Move) rl.Xf = DocOps.Mul(DocOps.T(p.Doc.X - downDoc.X, p.Doc.Y - downDoc.Y), xf0);
             else
             {
-                float s = SKPoint.Distance(p.Doc, scaleC) / scaleD0;
+                var hv = scaleH - scaleC; var pv = p.Doc - downDoc + hv; float s = (pv.X * hv.X + pv.Y * hv.Y) / Math.Max(1e-3f, hv.X * hv.X + hv.Y * hv.Y);
                 float side = Math.Max(rl.Bmp.Width, rl.Bmp.Height) * Math.Max(1e-4f, Scale(xf0));
                 s = Math.Max(s, MinSide / Math.Max(1f, side));
                 rl.Xf = DocOps.Mul(DocOps.Mul(DocOps.T(scaleC.X, scaleC.Y), DocOps.Mul(SKMatrix.CreateScale(s, s), DocOps.T(-scaleC.X, -scaleC.Y))), xf0);
@@ -371,49 +367,55 @@ public sealed class Obj3DTool : Tool
             return;
         }
 
-        // rotate
-        double ang = Angle(p.Dip);
-        rollMode = p.Shift;
-        if (moved)
+        if (mode == Mode.Depth)
         {
-            if (!p.Shift && gizDrag is GizmoPart.X or GizmoPart.Y or GizmoPart.Z)
-            {
-                if (ringTurn)
-                {
-                    if (Dist(p.Dip, CenterDip(rl)) < 12) { lastAng = ang; lastDip = p.Dip; return; }
-                    double da = ang - lastAng;
-                    if (da > 180) da -= 360; else if (da < -180) da += 360;
-                    var (_, _, sg) = ToLocal(rl, 1, 0);
-                    rot = rot * M3.Axis(AxisVec(gizDrag), (float)(-da * sg * ringSign));
-                }
-                else
-                {
-                    // ring seen edge-on: along the tangent at the ring point nearest the cursor (recomputed on every move)
-                    gizTan = RingTangent(rl, gizDrag, p.Dip);
-                    var dv = p.Dip - lastDip;
-                    double rad = (dv.X * gizTan.X + dv.Y * gizTan.Y) / Math.Max(1e-6, gizTan.LengthSquared);
-                    rot = rot * M3.Axis(AxisVec(gizDrag), (float)(rad * 180 / Math.PI));
-                }
-            }
-            else if (p.Shift || gizDrag == GizmoPart.Roll)
-            {
-                if (Dist(p.Dip, CenterDip(rl)) < 12) { lastAng = ang; lastDip = p.Dip; return; } // the angle is unstable at the center
-                double da = ang - lastAng;
-                if (da > 180) da -= 360; else if (da < -180) da += 360;
-                var (_, _, sg) = ToLocal(rl, 1, 0);
-                rot = M3.RotZ((float)(-da * sg)) * rot; // y points down on screen: clockwise = negative roll
-            }
-            else
-            {
-                var (dx, dy, _) = ToLocal(rl, (float)(p.Dip.X - lastDip.X), (float)(p.Dip.Y - lastDip.Y));
-                rot = M3.RotY((float)(dx * degPerDip)) * M3.RotX((float)(dy * degPerDip)) * rot;
-            }
-            rot = rot.Orthonormal();
-            var (y, pi, r) = rot.ToEuler();
-            cur = cur with { Yaw = y, Pitch = pi, Roll = r };
-            QueueRender();
+            if (!moved) return;
+            // down: nearer, up: farther away; what is nearer covers what is farther
+            rl.Obj3D = rl.Obj3D with { Z = Math.Clamp(z0 + (float)((p.Dip.Y - downDip.Y) / V.DipPerDoc * 1.5), MathF.Min(z0, zNear), 6 * D.W) }; View3D.Reorder(D); V.InvalidateAll(); V.Overlay.InvalidateVisual(); return;
         }
-        lastAng = ang; lastDip = p.Dip;
+        if (!moved) return;
+        if (mode == Mode.Widen) { Widen(p.Doc); QueueRender(); return; }
+
+        bool soft = W.Settings.Magnet && !p.Alt; var (dx, dy, sg) = ToLocal(rl, (float)(p.Dip.X - downDip.X), (float)(p.Dip.Y - downDip.Y));
+        if (gizDrag == GizmoPart.Turn) { turned = HandleFrame.Snap(dx * TurnSpeed, p.Shift, soft); rot = M3.RotY(turned) * rot0; }
+        else if (gizDrag == GizmoPart.Tilt) { turned = HandleFrame.Snap(dy * TurnSpeed, p.Shift, soft); rot = M3.RotX(turned) * rot0; }
+        else if (gizDrag == GizmoPart.Roll)
+        {
+            float a = (float)(Angle(p.Dip) - ang0); while (a > 180) a -= 360; while (a < -180) a += 360;
+            turned = HandleFrame.Snap(a, p.Shift, soft); rot = M3.RotZ(-turned * sg) * rot0;
+        }
+        else
+        {
+            var (fx, fy, _) = ToLocal(rl, (float)(p.Dip.X - lastDip.X), (float)(p.Dip.Y - lastDip.Y));
+            rot = M3.RotY((float)(fx * degPerDip)) * M3.RotX((float)(fy * degPerDip)) * rot;
+        }
+        rot = rot.Orthonormal(); var (yaw, pitch, roll) = rot.ToEuler(); cur = cur with { Yaw = yaw, Pitch = pitch, Roll = roll };
+        QueueRender(); lastDip = p.Dip;
+    }
+    /// <summary>Degrees per DIP on the round buttons.</summary>
+    internal const float TurnSpeed = 0.6f;
+
+    /// <summary>Drags an edge of the frame: the object gets wider (or flatter) along the one of its axes that points that way; the opposite
+    /// edge stays where it is.</summary>
+    void Widen(SKPoint doc)
+    {
+        if (!base0.TryInvert(out var inv)) return;
+        bool across = scaleCorner is 3 or 7, low = scaleCorner is 1 or 7; var d = inv.MapPoint(doc) - inv.MapPoint(downDoc); float N0 = cur0.Size;
+        var e0 = Obj3DRender.Extent(cur0.Kind, cur0.St, rot0); float len0 = (across ? e0.Width : e0.Height) * N0, want = MathF.Max(len0 * 0.05f + 2, len0 + (across ? d.X : d.Y) * (low ? -1 : 1));
+        int ax = Obj3DRender.AxisAlong(rot0, across ? Vector3.UnitX : Vector3.UnitY); float span0 = Obj3DRender.Span(cur0.Kind, cur0.St);
+        (SKRect e, float n, Vector3 st) At(float f) { var st = Obj3DRender.Widen(cur0.St, ax, f); return (Obj3DRender.Extent(cur0.Kind, st, rot0), N0 * Obj3DRender.Span(cur0.Kind, st) / span0, st); }
+        float k = Obj3DRender.Solve(want, f => { var (q, m, _) = At(f); return (across ? q.Width : q.Height) * m; }); var (e, n, s) = At(k);
+        // the picture's square moves so that the other edge and the middle of the side stay
+        float cx = across ? low ? e0.Right * N0 - (e.Right - 0.5f) * n : e0.Left * N0 - (e.Left - 0.5f) * n : e0.MidX * N0 - (e.MidX - 0.5f) * n;
+        float cy = !across ? low ? e0.Bottom * N0 - (e.Bottom - 0.5f) * n : e0.Top * N0 - (e.Top - 0.5f) * n : e0.MidY * N0 - (e.MidY - 0.5f) * n;
+        int size = (int)Math.Clamp(MathF.Round(n), 16, MaxRender); s /= MathF.Max(s.X, MathF.Max(s.Y, s.Z));
+        cur = cur0 with { St = s, Size = size }; baseXf = DocOps.Mul(base0, DocOps.Mul(DocOps.T(cx - n / 2, cy - n / 2), SKMatrix.CreateScale(n / size, n / size)));
+    }
+
+    void EndDepth()
+    {
+        if (rl == null || !moved) { if (before != null) D.Restore(before); return; }
+        D.Undo.Push(new StateStep(Loc.T("frame.depth"), before, D.Capture())); D.NotifyAll();
     }
 
     static float Scale(SKMatrix m) => MathF.Sqrt(MathF.Abs(m.ScaleX * m.ScaleY - m.SkewX * m.SkewY));
@@ -435,7 +437,7 @@ public sealed class Obj3DTool : Tool
         {
             if (!renderQueued) return;
             renderQueued = false;
-            if (mode == Mode.Rotate && rl != null) RenderLive();
+            if (mode is Mode.Rotate or Mode.Widen && rl != null) RenderLive();
         }));
     }
 
@@ -472,11 +474,13 @@ public sealed class Obj3DTool : Tool
     public override void Up(ToolInput p)
     {
         var m = mode;
+        if (m == Mode.None) return;
         // clicking an empty spot while an object is selected only deselects it (new object: drag, or click when nothing is selected)
         if (m == Mode.Place && !moved && wasSel) { dismissed = D.Active; m = Mode.None; mode = Mode.None; }
         if (m == Mode.Place) Place();
-        else if (m == Mode.Rotate) Finish();
+        else if (m is Mode.Rotate or Mode.Widen) Finish();
         else if (m is Mode.Move or Mode.Scale) EndTransform();
+        else if (m == Mode.Depth) EndDepth();
         mode = Mode.None;
         rl = null; before = null; live = null; gizDrag = GizmoPart.None;
         if (m != Mode.None)
@@ -499,7 +503,7 @@ public sealed class Obj3DTool : Tool
             V.Overlay.InvalidateVisual();
             return true;
         }
-        if (k == System.Windows.Input.Key.Escape && mode == Mode.Rotate)
+        if (k == System.Windows.Input.Key.Escape && mode is Mode.Rotate or Mode.Widen or Mode.Depth && k == System.Windows.Input.Key.Escape)
         {
             renderQueued = false;
             // cancel the rotation: return to the initial state
@@ -511,7 +515,6 @@ public sealed class Obj3DTool : Tool
             return true;
         }
         if (k == System.Windows.Input.Key.Escape && mode == Mode.Place) { mode = Mode.None; V.Overlay.InvalidateVisual(); return true; }
-        if ((k == System.Windows.Input.Key.LeftShift || k == System.Windows.Input.Key.RightShift) && mode == Mode.Rotate) V.Overlay.InvalidateVisual();
         return false;
     }
 
@@ -522,7 +525,7 @@ public sealed class Obj3DTool : Tool
         pendXf = null; pendPainted = false;
         if (rl == null || !moved) return;
         var o = rl.Obj3D;
-        if (live == null && o != null && o.Yaw == cur.Yaw && o.Pitch == cur.Pitch && o.Roll == cur.Roll) return; // didn't turn
+        if (live == null && o != null && o.Yaw == cur.Yaw && o.Pitch == cur.Pitch && o.Roll == cur.Roll && o.St == cur.St) return; // didn't turn
         if (painted && live == null) W.Toast(PaintedMsg);
         var t0 = System.Diagnostics.Stopwatch.StartNew();
         var fin = Mine(Obj3DRender.Render(cur));
@@ -532,7 +535,7 @@ public sealed class Obj3DTool : Tool
         rl.Xf = baseXf; rl.Bmp = fin; rl.Obj3D = cur;
         rl.TouchAll();
         old?.Dispose(); live = null;
-        DocOps.Commit(D, Loc.T("otool.rotate"), before);
+        DocOps.Commit(D, mode == Mode.Widen ? Loc.T("xform.resize") : Loc.T("otool.rotate"), before);
     }
 
     /// <summary>End of a move/resize drag: one undo step. After resizing, the object is rendered again at its new size (sharp),
@@ -608,9 +611,8 @@ public sealed class Obj3DTool : Tool
 
     // ---------------- overlay drawing ----------------
 
-    static readonly Pen Halo = Frz(new Pen(new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), 4));
     static readonly Pen HaloThin = Frz(new Pen(new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)), 3));
-    static Pen dashPen, ringPen, ringRollPen, thinPen; static Brush penBrush;
+    static Pen dashPen; static Brush penBrush;
     static Pen Frz(Pen p) { p.Freeze(); return p; }
 
     /// <summary>Pens that depend on the accent color (rebuilt if the theme changes).</summary>
@@ -620,9 +622,6 @@ public sealed class Obj3DTool : Tool
         if (penBrush == acc && dashPen != null) return;
         penBrush = acc;
         dashPen = Frz(new Pen(acc, 1.2) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) });
-        ringPen = Frz(new Pen(acc, 1.6));
-        ringRollPen = Frz(new Pen(acc, 2.6));
-        thinPen = Frz(new Pen(acc, 1.1) { DashStyle = new DashStyle(new double[] { 3, 3 }, 0) });
     }
 
     public override void Overlay(DrawingContext dc)
@@ -650,7 +649,7 @@ public sealed class Obj3DTool : Tool
             return;
         }
 
-        if (mode is Mode.Rotate or Mode.Move or Mode.Scale)
+        if (mode is not (Mode.None or Mode.Place))
         {
             if (rl != null && D.Layers.Contains(rl) && rl.Obj3D != null) Gizmo(dc, rl, true);
             return;
@@ -670,16 +669,6 @@ public sealed class Obj3DTool : Tool
         return L != null && L.Obj3D != null && L.Visible && L != dismissed && D.Layers.Contains(L) ? L : null;
     }
 
-    static Vector3 AxisVec(GizmoPart g) => g == GizmoPart.X ? Vector3.UnitX : g == GizmoPart.Y ? Vector3.UnitY : Vector3.UnitZ;
-
-    /// <summary>Ring plane: two unit vectors perpendicular to the axis (object space).</summary>
-    static (Vector3 u, Vector3 v) RingBasis(GizmoPart g) => g switch
-    {
-        GizmoPart.X => (Vector3.UnitY, Vector3.UnitZ),
-        GizmoPart.Y => (Vector3.UnitZ, Vector3.UnitX),
-        _ => (Vector3.UnitX, Vector3.UnitY),
-    };
-
     /// <summary>On-screen position (dip) of a point on the unit sphere in view space.</summary>
     Point Proj(Layer L, Vector3 q)
     {
@@ -688,280 +677,70 @@ public sealed class Obj3DTool : Tool
         return V.DocToDip(L.Xf.MapPoint(new SKPoint(w / 2 + fx * s, h / 2 + fy * s)));
     }
 
-    /// <summary>Corner handles (resize): the corners of the layer's square, a little outside the roll ring if the square is small.</summary>
-    Point[] Corners(Layer L)
+    /// <summary>What the frame goes around: the drawn object, in the layer's own pixels.</summary>
+    SKRect FrameBox(Layer L)
     {
-        float w = L.Bmp.Width, h = L.Bmp.Height;
-        var c = CenterDip(L);
-        double minR = RollR(L) + 10;
-        var pts = new[] { new SKPoint(0, 0), new SKPoint(w, 0), new SKPoint(w, h), new SKPoint(0, h) }
-            .Select(q => V.DocToDip(L.Xf.MapPoint(q))).ToArray();
-        for (int i = 0; i < 4; i++)
-        {
-            var v = pts[i] - c;
-            if (v.Length < minR && v.Length > 1e-6) pts[i] = c + v * (minR / v.Length);
-        }
-        return pts;
+        float w = L.Bmp.Width, h = L.Bmp.Height; if (MathF.Abs(w - h) > 1) { var cb = L.ContentBounds(); return cb.IsEmpty ? new SKRect(0, 0, w, h) : Pix.F(cb); }
+        var e = Obj3DRender.Extent(L.Obj3D.Kind, L.Obj3D.St, M3.Euler(L.Obj3D.Yaw, L.Obj3D.Pitch, L.Obj3D.Roll)); return new SKRect(e.Left * w, e.Top * h, e.Right * w, e.Bottom * h);
     }
 
-    M3 RotOf(Layer L) => L == rl && mode == Mode.Rotate ? rot : M3.Euler(L.Obj3D.Yaw, L.Obj3D.Pitch, L.Obj3D.Roll);
-
-    const int RingN = 96;
-    /// <summary>The ring's points (dip) and whether each faces the front.</summary>
-    (Point[] pts, bool[] front) Ring(Layer L, GizmoPart g)
+    HandleFrame Shown(Layer L)
     {
-        var R = RotOf(L); var (u, v) = RingBasis(g);
-        var pts = new Point[RingN + 1]; var fr = new bool[RingN + 1];
-        for (int i = 0; i <= RingN; i++)
-        {
-            float a = i * MathF.PI * 2 / RingN;
-            var q = R.Apply(u * MathF.Cos(a) + v * MathF.Sin(a));
-            pts[i] = Proj(L, q); fr[i] = q.Z >= Obj3DRender.FrontZ - 0.02f;
-        }
-        return (pts, fr);
+        var b = FrameBox(L); float pad = (float)(7 / Math.Max(1e-4, L.Scale * V.DipPerDoc)); b.Inflate(pad, pad); Point At(int i) => V.DocToDip(L.Xf.MapPoint(Handles.At(b, i)));
+        var f = Buttons3D(new HandleFrame(V, At(0), At(2), At(4), At(6))); if (IsPending(L)) f.With(Side.Corner, "check", Loc.T("frame.done")); return f;
     }
-
-    double RollR(Layer L) => RadiusDip(L) + 16;
-    /// <summary>On a small object the X/Y/Z rings aren't shown (they'd cover the object and their grab bands would fill it): free rotation + roll only.</summary>
-    bool Rings(Layer L) => RadiusDip(L) >= 48;
+    /// <summary>The four round buttons of a 3D object, on the sides where Paint 3D has them.</summary>
+    internal static HandleFrame Buttons3D(HandleFrame f) => f.With(Side.Top, "f_rotate", Loc.T("frame.roll")).With(Side.Right, "f_tilt", Loc.T("frame.tilt")).With(Side.Bottom, "f_turn", Loc.T("frame.turn")).With(Side.Left, "f_depth", Loc.T("frame.depth_tip"));
 
     GizmoPart GizmoHit(Layer L, Point dip)
     {
-        var c = CenterDip(L);
-        double r = RadiusDip(L);
-        if (r < 10) return GizmoPart.None;
-        double dc = Dist(dip, c);
-        // corner handles: resize
-        var cs = Corners(L);
-        for (int i = 0; i < 4; i++)
-            if (Dist(dip, cs[i]) < 9) { scaleCorner = i; return GizmoPart.Scale; }
-        // over the object, moving has priority: a ring is grabbed only when very close (4 dip)
-        bool inside = Inside(L, V.DipToDoc(dip), 0);
-        if (Rings(L))
-        {
-            // axis rings (only their front halves can be grabbed)
-            GizmoPart best = GizmoPart.None; double bd = inside ? 4 : 7;
-            foreach (var g in new[] { GizmoPart.X, GizmoPart.Y, GizmoPart.Z })
-            {
-                var (pts, fr) = Ring(L, g);
-                for (int i = 0; i < RingN; i++)
-                {
-                    if (!fr[i] || !fr[i + 1]) continue;
-                    double d = SegDist(dip, pts[i], pts[i + 1]);
-                    if (d < bd) { bd = d; best = g; }
-                }
-            }
-            if (best != GizmoPart.None) return best;
-        }
-        if (Math.Abs(dc - RollR(L)) < 8) return GizmoPart.Roll;
-        if (inside) return Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? GizmoPart.Free : GizmoPart.Body;
-        if (dc < r) return GizmoPart.Free;
+        if (RadiusDip(L) < 3) return GizmoPart.None;
+        int h = Shown(L).Hit(dip);
+        if (h >= HandleFrame.Button) return (Side)(h - HandleFrame.Button) switch { Side.Top => GizmoPart.Roll, Side.Right => GizmoPart.Tilt, Side.Bottom => GizmoPart.Turn, Side.Left => GizmoPart.Depth, _ => GizmoPart.Done };
+        if (h >= 0) { scaleCorner = h; return GizmoPart.Scale; }
+        if (Inside(L, V.DipToDoc(dip), 0)) return Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? GizmoPart.Free : GizmoPart.Body;
         return GizmoPart.None;
     }
+    int Part(GizmoPart g) => g switch { GizmoPart.Roll => HandleFrame.Of(Side.Top), GizmoPart.Tilt => HandleFrame.Of(Side.Right), GizmoPart.Turn => HandleFrame.Of(Side.Bottom), GizmoPart.Depth => HandleFrame.Of(Side.Left), GizmoPart.Done => HandleFrame.Of(Side.Corner), GizmoPart.Scale => scaleCorner, _ => -1 };
 
-    static double SegDist(Point p, Point a, Point b)
-    {
-        var ab = b - a; double l2 = ab.LengthSquared;
-        double t = l2 < 1e-9 ? 0 : Math.Clamp(((p - a).X * ab.X + (p - a).Y * ab.Y) / l2, 0, 1);
-        return (p - (a + ab * t)).Length;
-    }
-
-    /// <summary>The ring's tangent at the grabbed point: how far it moves on screen (dip) for a 1 radian rotation.</summary>
-    Vector RingTangent(Layer L, GizmoPart g, Point dip)
-    {
-        var R = RotOf(L); var (u, v) = RingBasis(g); var ax = AxisVec(g);
-        double bd = double.MaxValue; Vector3 bc = u;
-        for (int i = 0; i < RingN; i++)
-        {
-            float a = i * MathF.PI * 2 / RingN;
-            var cpt = u * MathF.Cos(a) + v * MathF.Sin(a);
-            var q = R.Apply(cpt);
-            if (q.Z < Obj3DRender.FrontZ - 0.02f) continue;
-            double d = Dist(Proj(L, q), dip);
-            if (d < bd) { bd = d; bc = cpt; }
-        }
-        var q0 = R.Apply(bc); var t = R.Apply(Vector3.Cross(ax, bc));
-        const float e = 0.01f;
-        Vector tan = (Proj(L, q0 + t * e) - Proj(L, q0)) / e;
-        // if the ring is turned edge-on the tangent gets short: keep it from being too slow/unstable
-        double min = RadiusDip(L) * 0.35;
-        if (tan.Length < min) tan = tan.Length < 1e-6 ? new Vector(min, 0) : tan * (min / tan.Length);
-        return tan;
-    }
-
-    static readonly Color[] AxisCol = { Color.FromRgb(0xE5, 0x48, 0x4D), Color.FromRgb(0x2F, 0xA8, 0x5E), Color.FromRgb(0x2F, 0x7B, 0xEA) };
-    static readonly Pen[] axisPen = new Pen[3], axisPenHi = new Pen[3], axisPenBack = new Pen[3];
-    static readonly Pen ringHalo = Frz(new Pen(new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)), 4.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
-    static readonly Pen ringHaloHi = Frz(new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), 6.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
-    static readonly Pen rollPen = Frz(new Pen(new SolidColorBrush(Color.FromArgb(200, 120, 126, 138)), 1.6));
-    static readonly Pen rollPenHi = Frz(new Pen(new SolidColorBrush(Color.FromArgb(235, 70, 76, 88)), 2.8));
-    static readonly Pen sphPen = Frz(new Pen(new SolidColorBrush(Color.FromArgb(90, 120, 126, 138)), 1));
-
-    static void AxisPens()
-    {
-        if (axisPen[0] != null) return;
-        for (int i = 0; i < 3; i++)
-        {
-            var b = new SolidColorBrush(AxisCol[i]); b.Freeze();
-            axisPen[i] = Frz(new Pen(b, 2.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
-            axisPenHi[i] = Frz(new Pen(b, 4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
-            var bb = new SolidColorBrush(Color.FromArgb(95, AxisCol[i].R, AxisCol[i].G, AxisCol[i].B)); bb.Freeze();
-            axisPenBack[i] = Frz(new Pen(bb, 1.2) { DashStyle = new DashStyle(new double[] { 2, 3 }, 0) });
-        }
-    }
-
-    static StreamGeometry Poly(Point[] pts, bool[] fr, bool front)
-    {
-        var g = new StreamGeometry();
-        using (var ctx = g.Open())
-        {
-            bool open = false;
-            for (int i = 0; i < pts.Length; i++)
-            {
-                if (fr[i] != front) { open = false; continue; }
-                if (!open) { ctx.BeginFigure(pts[i], false, false); open = true; }
-                else ctx.LineTo(pts[i], true, true);
-            }
-        }
-        g.Freeze();
-        return g;
-    }
-
-    /// <summary>Gizmo of the selected object: X/Y/Z rings (rotate with the object), outer roll ring, thin sphere outline.</summary>
+    /// <summary>The selected object's frame; while turning, a ring shows the axis and how far it has gone.</summary>
     void Gizmo(DrawingContext dc, Layer L, bool active)
     {
-        AxisPens();
-        var c = CenterDip(L);
-        double r = RadiusDip(L);
-        if (r < 10) return;
-        var g = active ? (mode == Mode.Rotate && (rollMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) ? GizmoPart.Roll : gizDrag) : gizHover;
-        bool dragging = active && moved;
-        var corners = Corners(L);
-        if (dragging && mode is Mode.Move or Mode.Scale)
+        if (RadiusDip(L) < 3) return;
+        bool dragging = active && moved; string txt = null;
+        if (dragging) txt = mode switch
         {
-            // moving/resizing: only the outline and the handles
-            dc.DrawEllipse(null, sphPen, c, r, r);
-            CornerHandles(dc, corners, mode == Mode.Scale ? scaleCorner : -1);
-            if (mode == Mode.Scale)
-                OverlayView.Pill(dc, V, $"{(int)MathF.Round(Math.Max(L.Bmp.Width, L.Bmp.Height) * L.Scale)} px", new Point(c.X, c.Y + RollR(L) + 22));
-            return;
-        }
-
-        // sphere outline (free rotation area)
-        dc.DrawEllipse(g == GizmoPart.Free ? new SolidColorBrush(Color.FromArgb(18, 120, 140, 170)) : null, sphPen, c, r, r);
-        // outer ring: roll (with two-way curved arrow marks on it)
-        double rr = RollR(L);
-        dc.DrawEllipse(null, Halo, c, rr, rr);
-        dc.DrawEllipse(null, g == GizmoPart.Roll ? rollPenHi : rollPen, c, rr, rr);
-        foreach (var am in new[] { -50.0, 130.0 }) TurnMark(dc, c, rr, am, g == GizmoPart.Roll);
-
-        // axis rings: back halves faded, front halves solid; semi-transparent until hovered (so they don't cover the object/paint)
-        if (Rings(L))
-        {
-            var rings = new[] { GizmoPart.X, GizmoPart.Y, GizmoPart.Z }.Select(a => (a, Ring(L, a))).ToArray();
-            dc.PushOpacity(0.45);
-            foreach (var (a, (pts, fr)) in rings)
-                if (a != g) dc.DrawGeometry(null, axisPenBack[(int)a - (int)GizmoPart.X], Poly(pts, fr, false));
-            dc.Pop();
-            foreach (var (a, (pts, fr)) in rings.OrderBy(x => x.a == g ? 1 : 0))
-            {
-                bool hi = a == g;
-                if (dragging && (g is GizmoPart.X or GizmoPart.Y or GizmoPart.Z) && !hi) continue; // while rotating on one axis, hide the others
-                var geo = Poly(pts, fr, true);
-                if (!hi) dc.PushOpacity(0.45);
-                else dc.DrawGeometry(null, axisPenBack[(int)a - (int)GizmoPart.X], Poly(pts, fr, false));
-                dc.DrawGeometry(null, hi ? ringHaloHi : ringHalo, geo);
-                dc.DrawGeometry(null, hi ? axisPenHi[(int)a - (int)GizmoPart.X] : axisPen[(int)a - (int)GizmoPart.X], geo);
-                if (!hi) dc.Pop();
-            }
-        }
-
-        CornerHandles(dc, corners, g == GizmoPart.Scale ? scaleCorner : -1);
-
-        var pill = new Point(c.X, Math.Max(c.Y + rr, corners.Max(q => q.Y)) + 22);
-        if (dragging)
-        {
-            var o = L.Obj3D;
-            OverlayView.Pill(dc, V, $"↔ {o.Yaw:0}°   ↕ {o.Pitch:0}°   ⟲ {o.Roll:0}°", pill);
-        }
-        else if (!active && g != GizmoPart.None)
-            OverlayView.Pill(dc, V, g switch
-            {
-                GizmoPart.Free => Loc.T("otool.hint_free"),
-                GizmoPart.Roll => Loc.T("otool.hint_roll"),
-                GizmoPart.Body => Loc.T("otool.hint_move"),
-                GizmoPart.Scale => Loc.T("otool.hint_scale"),
-                _ => Loc.T("otool.hint_axis"),
-            }, pill);
-        else if (!active && IsPending(L))
-            OverlayView.Pill(dc, V, Loc.T("otool.hint_enter"), pill);
-        else if (!active && hintCount <= 3 && r > 30)
-            OverlayView.Pill(dc, V, Loc.T("otool.hint_gizmo"), pill);
+            Mode.Rotate when gizDrag != GizmoPart.Free => $"{Math.Round(turned)}°",
+            Mode.Scale or Mode.Widen => $"{Math.Round(FrameBox(L).Width * L.Scale)} × {Math.Round(FrameBox(L).Height * L.Scale)} px",
+            Mode.Depth => Loc.F("frame.depth_pill", Math.Round(L.Obj3D.Z)), _ => null
+        };
+        if (dragging && mode == Mode.Rotate && gizDrag is GizmoPart.Turn or GizmoPart.Tilt or GizmoPart.Roll) TurnRing(dc, q => Proj(L, q), gizDrag == GizmoPart.Turn ? Vector3.UnitY : gizDrag == GizmoPart.Tilt ? Vector3.UnitX : Vector3.UnitZ, turned * (gizDrag == GizmoPart.Roll ? -1 : 1), q => q.Z >= -0.02f);
+        var f = Shown(L); if (active && mode == Mode.Move || active && gizDrag == GizmoPart.Free) f.Buttons.Clear();
+        f.Draw(dc, active || !V.HoverIn ? -1 : Part(gizHover), dragging ? Part(gizDrag) : -1, txt);
     }
 
-    static readonly Pen handlePen = Frz(new Pen(new SolidColorBrush(Color.FromArgb(235, 70, 76, 88)), 1.3));
-    static readonly Brush handleFill = Frz(new SolidColorBrush(Colors.White));
-
-    /// <summary>Square resize handles on the corners (hi: the hovered/grabbed one, filled with the accent color).</summary>
-    static void CornerHandles(DrawingContext dc, Point[] pts, int hi)
+    /// <summary>A ring around an axis: pale all the way round, bright over the angle turned so far. proj: point around the object's center
+    /// (unit sphere) → screen; front: is that side towards the viewer?</summary>
+    internal static void TurnRing(DrawingContext dc, Func<Vector3, Point> proj, Vector3 axis, float deg, Func<Vector3, bool> front)
     {
-        for (int i = 0; i < pts.Length; i++)
+        // it starts in front (or on top for the axis that looks at us)
+        var u = axis.Z > 0.9f ? Vector3.UnitY : Vector3.UnitZ; u = Vector3.Normalize(u - axis * Vector3.Dot(u, axis)); var v = Vector3.Cross(axis, u); const float r = 1.04f;
+        Point At(float a) => proj((u * MathF.Cos(a) + v * MathF.Sin(a)) * r); bool F(float a) => front((u * MathF.Cos(a) + v * MathF.Sin(a)) * r);
+        StreamGeometry Arc(float a0, float a1, bool? want)
         {
-            double h = i == hi ? 6 : 5;
-            var rc = new Rect(pts[i].X - h, pts[i].Y - h, 2 * h, 2 * h);
-            dc.DrawRectangle(null, HaloThin, rc);
-            dc.DrawRectangle(i == hi ? OverlayView.Accent : handleFill, handlePen, rc);
+            var g = new StreamGeometry(); int n = Math.Max(2, (int)(MathF.Abs(a1 - a0) / 0.06f));
+            using (var x = g.Open()) { bool open = false; for (int i = 0; i <= n; i++) { float a = a0 + (a1 - a0) * i / n; if (want != null && F(a) != want) { open = false; continue; } if (!open) x.BeginFigure(At(a), false, false); else x.LineTo(At(a), true, true); open = true; } }
+            g.Freeze(); return g;
         }
+        var acc = ((SolidColorBrush)OverlayView.Accent).Color; Pen P(byte al, double w) => new(new SolidColorBrush(Color.FromArgb(al, acc.R, acc.G, acc.B)), w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        var white = new Pen(new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)), 5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        dc.DrawGeometry(null, P(90, 1.2), Arc(0, MathF.PI * 2, false)); var fr = Arc(0, MathF.PI * 2, true); dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)), 4), fr); dc.DrawGeometry(null, P(170, 1.6), fr);
+        float t = deg * MathF.PI / 180; if (MathF.Abs(t) > 0.01f) { var g = Arc(0, t, null); dc.DrawGeometry(null, white, g); dc.DrawGeometry(null, P(255, 3), g); }
+        dc.DrawEllipse(Brushes.White, P(255, 2), At(0), 3.4, 3.4); dc.DrawEllipse(OverlayView.Accent, new Pen(Brushes.White, 1.6), At(t), 5.4, 5.4);
     }
 
-    static readonly Pen markHalo = Frz(new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), 5.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
-    static readonly Pen markPen = Frz(new Pen(new SolidColorBrush(Color.FromArgb(230, 70, 76, 88)), 2.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
-    static readonly Brush markFill = Frz(new SolidColorBrush(Color.FromArgb(235, 70, 76, 88)));
-    static Brush Frz(Brush b) { b.Freeze(); return b; }
-
-    /// <summary>Short double-headed arc on the outer ring: "turn this ring to roll".</summary>
-    static void TurnMark(DrawingContext dc, Point c, double r, double midDeg, bool hi)
-    {
-        const double span = 16;
-        double a0 = (midDeg - span) * Math.PI / 180, a1 = (midDeg + span) * Math.PI / 180;
-        Point P(double a, double rad) => new(c.X + Math.Cos(a) * rad, c.Y + Math.Sin(a) * rad);
-        var g = new StreamGeometry();
-        using (var ctx = g.Open())
-        {
-            ctx.BeginFigure(P(a0, r), false, false);
-            ctx.ArcTo(P(a1, r), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
-        }
-        g.Freeze();
-        dc.DrawGeometry(null, markHalo, g);
-        dc.DrawGeometry(null, hi ? rollPenHi : markPen, g);
-        // arrowheads (along the arc tangent)
-        foreach (var (a, dir) in new[] { (a1, 1.0), (a0, -1.0) })
-        {
-            var tip = P(a + dir * 5.5 / r, r);
-            var t = new Vector(-Math.Sin(a) * dir, Math.Cos(a) * dir); var n = new Vector(Math.Cos(a), Math.Sin(a));
-            var head = new StreamGeometry();
-            using (var ctx = head.Open())
-            {
-                ctx.BeginFigure(tip, true, true);
-                ctx.LineTo(tip - t * 7 + n * 4.5, true, true);
-                ctx.LineTo(tip - t * 7 - n * 4.5, true, true);
-            }
-            head.Freeze();
-            dc.DrawGeometry(markFill, new Pen(Brushes.White, 1.2), head);
-        }
-    }
-
-    /// <summary>Unselected 3D object under the mouse: a thin ring (selected on click).</summary>
-    void HotRing(DrawingContext dc, Layer L)
-    {
-        var c = CenterDip(L);
-        double r = RadiusDip(L) + 3;
-        if (r < 10) return;
-        dc.PushOpacity(0.85);
-        dc.DrawEllipse(null, Halo, c, r, r);
-        dc.DrawEllipse(null, ringPen, c, r, r);
-        dc.Pop();
-    }
+    /// <summary>Unselected 3D object under the pointer: a thin frame (a click selects it).</summary>
+    void HotRing(DrawingContext dc, Layer L) { if (RadiusDip(L) >= 3) { var f = Shown(L); f.Buttons.Clear(); f.Draw(dc, -1, HandleFrame.Button); } }
 
     // ---------------- color / material ----------------
 
@@ -1081,16 +860,7 @@ public sealed class Obj3DTool : Tool
         downDip = lastDip = p.Dip; moved = false;
         dismissed = null; wasSel = true;
         if (D.Active != L) DocOps.SetActive(D, L);
-        liveSum = liveMax = 0; liveN = 0; renderQueued = false;
-        mode = Mode.Rotate; rl = L; before = D.Capture(); cur = L.Obj3D; live = null; rollMode = p.Shift;
-        gizDrag = GizmoPart.Free; gizHover = GizmoPart.Free;
-        (pendPainted, pendXf) = Adopt(L, ref cur);
-        baseXf = pendXf ?? L.Xf;
-        rot = M3.Euler(cur.Yaw, cur.Pitch, cur.Roll);
-        lastAng = Angle(p.Dip);
-        var xf = pendXf ?? L.Xf;
-        double sc = Math.Sqrt(Math.Abs(xf.ScaleX * xf.ScaleY - xf.SkewX * xf.SkewY));
-        degPerDip = 180.0 / Math.Max(80, 2 * SilR * cur.Size * sc * V.DipPerDoc);
+        BeginTurn(L, p.Dip); gizDrag = GizmoPart.Free; gizHover = GizmoPart.Free;
         hot = L;
         return true;
     }
@@ -1199,8 +969,7 @@ public sealed unsafe class Obj3DPaint
 
     public static float Hardness(BrushKind k) => k switch
     {
-        BrushKind.Spray => 0f, BrushKind.Watercolor => 0.35f, BrushKind.Pastel => 0.6f, BrushKind.Brush => 0.8f, BrushKind.Oil => 0.85f,
-        BrushKind.Eraser => 0.8f, _ => 0.95f
+BrushKind.Airbrush => 0f, BrushKind.Blender => 0.2f, BrushKind.Watercolor => 0.45f, BrushKind.Brush or BrushKind.Eraser or BrushKind.WetPaint => 0.8f, _ => 0.95f
     };
 
     /// <summary>L: the 3D object layer to paint (null: the active layer). quiet: no warning if the object isn't touched (when the stroke also runs on the canvas).</summary>
@@ -1326,7 +1095,7 @@ public sealed unsafe class Obj3DPaint
         System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { scheduled = false; if (!ended) Flush(); }));
     }
 
-    Paint3D Stroke() => new(color, opacity, erase, hard, info.Yaw, info.Pitch, info.Roll, dabs.ToArray()) { Mask = mask };
+    Paint3D Stroke() => new(color, opacity, erase, hard, info.Yaw, info.Pitch, info.Roll, dabs.ToArray()) { Mask = mask, St = info.St };
 
     /// <summary>Puts the painted copy on the layer (at the first dab).</summary>
     void Show()

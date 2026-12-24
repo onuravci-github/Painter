@@ -71,7 +71,8 @@ public static unsafe partial class Obj3DRender
 
     // ======================= meshes =======================
 
-    sealed class Mesh { public Vector3[] P, N; public int[] I; }
+    /// <summary>Src: the points before widening (the paint texture is laid out on them); Map: Src × Map = P.</summary>
+    internal sealed class Mesh { public Vector3[] P, N, Src; public int[] I; public Vector3 Map = Vector3.One; }
 
     sealed class MB
     {
@@ -173,7 +174,7 @@ public static unsafe partial class Obj3DRender
             foreach (var p in P) { mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p); }
             var c = (mn + mx) / 2; float r = 0;
             foreach (var p in P) r = MathF.Max(r, (p - c).Length());
-            return new Mesh { P = P.Select(p => (p - c) / r).ToArray(), N = N.ToArray(), I = I.ToArray() };
+            var q = P.Select(p => (p - c) / r).ToArray(); return new Mesh { P = q, Src = q, N = N.ToArray(), I = I.ToArray() };
         }
     }
 
@@ -286,7 +287,7 @@ public static unsafe partial class Obj3DRender
     }
 
     static readonly Dictionary<string, Mesh> meshes = new();
-    static Mesh Get(string kind)
+    internal static Mesh Get(string kind)
     {
         lock (meshes)
         {
@@ -294,6 +295,24 @@ public static unsafe partial class Obj3DRender
             return m;
         }
     }
+
+    static readonly Dictionary<(string, Vector3), Mesh> widened = new();
+    /// <summary>The mesh of a widened object, scaled so that its bounding sphere has radius 1 again.</summary>
+    internal static Mesh Get(string kind, Vector3 st)
+    {
+        var m = Get(kind); if (st == Vector3.One) return m;
+        lock (widened)
+        {
+            if (widened.TryGetValue((kind, st), out var w)) return w;
+            if (widened.Count > 40) widened.Clear(); // every step of a drag has its own
+            var map = st / Span(kind, st); var ni = Vector3.One / map;
+            w = new Mesh { Src = m.P, I = m.I, Map = map, P = new Vector3[m.P.Length], N = new Vector3[m.N.Length] };
+            for (int i = 0; i < m.P.Length; i++) { w.P[i] = m.P[i] * map; w.N[i] = Vector3.Normalize(m.N[i] * ni); }
+            return widened[(kind, st)] = w;
+        }
+    }
+    /// <summary>Radius of the bounding sphere after widening (1 for an object as it was made).</summary>
+    public static float Span(string kind, Vector3 st) { if (st == Vector3.One) return 1; float r = 0; foreach (var p in Get(kind).P) r = MathF.Max(r, (p * st).LengthSquared()); return MathF.Sqrt(r); }
 
     // ======================= lighting =======================
     // View space: object center at the origin, inside the unit sphere; camera on +z at distance Dist.
@@ -324,7 +343,7 @@ public static unsafe partial class Obj3DRender
     static readonly Vector3 EnvSky = new(0.95f, 0.97f, 1.0f), EnvGround = new(0.30f, 0.29f, 0.29f);
     const float KeyI = 1.08f, FillI = 0.10f;
 
-    static readonly float[] ToSrgb = BuildLut();
+    internal static readonly float[] ToSrgb = BuildLut();
     static float[] BuildLut()
     {
         var t = new float[4097];
@@ -335,15 +354,15 @@ public static unsafe partial class Obj3DRender
         }
         return t;
     }
-    static float Lin(byte c) { float x = c / 255f; return x <= 0.04045f ? x / 12.92f : MathF.Pow((x + 0.055f) / 1.055f, 2.4f); }
-    static float Luma(Vector3 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+    internal static float Lin(byte c) { float x = c / 255f; return x <= 0.04045f ? x / 12.92f : MathF.Pow((x + 0.055f) / 1.055f, 2.4f); }
+    internal static float Luma(Vector3 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
 
     /// <summary>Brings bright values toward 1 with a soft ceiling (instead of hard clipping).</summary>
-    static float Soft(float x) => x <= 0.8f ? x : 0.8f + 0.2f * (1 - MathF.Exp(-(x - 0.8f) / 0.2f));
-    static float Smooth(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0f, 1f); return t * t * (3 - 2 * t); }
+    internal static float Soft(float x) => x <= 0.8f ? x : 0.8f + 0.2f * (1 - MathF.Exp(-(x - 0.8f) / 0.2f));
+    internal static float Smooth(float e0, float e1, float x) { float t = Math.Clamp((x - e0) / (e1 - e0), 0f, 1f); return t * t * (3 - 2 * t); }
 
     /// <summary>Color-dependent constants: a color that keeps saturation in shadow (same luminance, more saturated).</summary>
-    readonly struct Mat
+    internal readonly struct Mat
     {
         public readonly Vector3 Base, Sat; public readonly bool Gloss;
         public Mat(Vector3 c, bool gloss)
@@ -458,11 +477,11 @@ public static unsafe partial class Obj3DRender
         }
     }
 
-    static readonly float[] Lin8 = Enumerable.Range(0, 256).Select(i => Lin((byte)i)).ToArray();
+    internal static readonly float[] Lin8 = Enumerable.Range(0, 256).Select(i => Lin((byte)i)).ToArray();
     static byte Enc(float lin) => (byte)(ToSrgb[(int)(Math.Clamp(lin, 0f, 1f) * 4096)] + 0.5f);
 
     /// <summary>Bilinear sample from the texture: premultiplied linear paint color and coverage.</summary>
-    static void SampleTex(PaintTex tex, Atlas at, Vector3 p, out Vector3 prem, out float a)
+    internal static void SampleTex(PaintTex tex, Atlas at, Vector3 p, out Vector3 prem, out float a)
     {
         prem = Vector3.Zero; a = 0;
         at.Map(p, out int face, out float fu, out float fv);
@@ -678,7 +697,7 @@ public static unsafe partial class Obj3DRender
                 int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
                 stack.Push((a, ab, ca)); stack.Push((ab, b, bc)); stack.Push((ca, bc, c)); stack.Push((ab, bc, ca));
             }
-            return bakeMeshes[kind] = new Mesh { P = P.ToArray(), N = N.ToArray(), I = outI.ToArray() };
+            return bakeMeshes[kind] = new Mesh { P = P.ToArray(), Src = P.ToArray(), N = N.ToArray(), I = outI.ToArray() };
         }
     }
 
@@ -696,22 +715,22 @@ public static unsafe partial class Obj3DRender
         if (grid == null) return tex;
         size = Math.Clamp(size, 4, 4096);
         var R = M3.Euler(s.Yaw, s.Pitch, s.Roll);
-        var dm = DepthMap.Build(Get(kind), R, Math.Clamp((int)MathF.Ceiling(size * 1.25f), 256, 2048), dist);
+        var dm = DepthMap.Build(Get(kind, s.St), R, Math.Clamp((int)MathF.Ceiling(size * 1.25f), 256, 2048), dist);
         float c0 = Math.Clamp(size, 4, 4096) / 2f, K = ProjK(Math.Clamp(size, 4, 4096), dist);
         float px = 1f / K;
         var mask = s.Mask;
         var mesh = BakeMesh(kind);
         var mP = mesh.P; var mN = mesh.N; var idx = mesh.I;
-        var cov = new byte[at.Tiles][];
+        var cov = new byte[at.Tiles][]; var map = s.St / Span(kind, s.St); var ni = Vector3.One / map; // widened object: the texture lies on its original shape
 
         // texel → coverage (from that view)
         float Eval(Vector3 P, Vector3 n)
         {
-            var q = R.Apply(P);
+            var q = R.Apply(P * map);
             float iw = 1f / (dist - q.Z), nx = q.X * iw, ny = q.Y * iw;
             float c = grid.Cover(nx, ny, px);
             if (c <= 0) return 0;
-            var nv = R.Apply(n);
+            var nv = R.Apply(Vector3.Normalize(n * ni));
             var toCam = Vector3.Normalize(new Vector3(-q.X, -q.Y, dist - q.Z));
             float facing = Vector3.Dot(nv, toCam);
             if (facing <= -0.02f) return 0;
@@ -739,14 +758,14 @@ public static unsafe partial class Obj3DRender
             for (int t = blk * 256, te = Math.Min(nt, t + 256); t < te; t++)
             {
                 int ia = idx[t * 3], ib = idx[t * 3 + 1], ic = idx[t * 3 + 2];
-                var qa = R.Apply(mP[ia]); var qb = R.Apply(mP[ib]); var qc = R.Apply(mP[ic]);
+                var qa = R.Apply(mP[ia] * map); var qb = R.Apply(mP[ib] * map); var qc = R.Apply(mP[ic] * map);
                 float ax = qa.X / (dist - qa.Z), ay = qa.Y / (dist - qa.Z), bx = qb.X / (dist - qb.Z), by = qb.Y / (dist - qb.Z), cx = qc.X / (dist - qc.Z), cy = qc.Y / (dist - qc.Z);
                 if (!grid.Any(MathF.Min(ax, MathF.Min(bx, cx)) - px, MathF.Min(ay, MathF.Min(by, cy)) - px, MathF.Max(ax, MathF.Max(bx, cx)) + px, MathF.Max(ay, MathF.Max(by, cy)) + px)) continue;
                 bool front = false;
                 for (int k = 0; k < 3 && !front; k++)
                 {
                     int vi = k == 0 ? ia : k == 1 ? ib : ic;
-                    var q = R.Apply(mP[vi]); var nv = R.Apply(mN[vi]);
+                    var q = R.Apply(mP[vi] * map); var nv = R.Apply(Vector3.Normalize(mN[vi] * ni));
                     if (Vector3.Dot(nv, Vector3.Normalize(new Vector3(-q.X, -q.Y, dist - q.Z))) > -0.1f) front = true;
                 }
                 if (front) candL.Add(t);
@@ -764,70 +783,7 @@ public static unsafe partial class Obj3DRender
                 Vector3 A = mP[ia], B = mP[ib], C = mP[ic];
                 Vector3 NA = mN[ia], NB = mN[ib], NC = mN[ic];
 
-                if (at.Torus)
-                {
-                    at.Map(A, out _, out float ua, out float va); at.Map(B, out _, out float ub, out float vb); at.Map(C, out _, out float uc, out float vc);
-                    float W = at.FW, H = at.FH;
-                    if (MathF.Max(ua, MathF.Max(ub, uc)) - MathF.Min(ua, MathF.Min(ub, uc)) > W / 2) { if (ua < W / 2) ua += W; if (ub < W / 2) ub += W; if (uc < W / 2) uc += W; }
-                    if (MathF.Max(va, MathF.Max(vb, vc)) - MathF.Min(va, MathF.Min(vb, vc)) > H / 2) { if (va < H / 2) va += H; if (vb < H / 2) vb += H; if (vc < H / 2) vc += H; }
-                    float area = (ub - ua) * (vc - va) - (vb - va) * (uc - ua);
-                    if (MathF.Abs(area) < 1e-9f) continue;
-                    float inv = 1 / area;
-                    int x0 = (int)MathF.Ceiling(MathF.Min(ua, MathF.Min(ub, uc)) - 0.5f), x1 = (int)MathF.Floor(MathF.Max(ua, MathF.Max(ub, uc)) - 0.5f);
-                    int y0 = (int)MathF.Ceiling(MathF.Min(va, MathF.Min(vb, vc)) - 0.5f), y1 = (int)MathF.Floor(MathF.Max(va, MathF.Max(vb, vc)) - 0.5f);
-                    for (int y = y0; y <= y1; y++)
-                        for (int x = x0; x <= x1; x++)
-                        {
-                            float fx = x + 0.5f, fy = y + 0.5f;
-                            float w0 = ((ub - fx) * (vc - fy) - (vb - fy) * (uc - fx)) * inv;
-                            float w1 = ((uc - fx) * (va - fy) - (vc - fy) * (ua - fx)) * inv;
-                            float w2 = 1 - w0 - w1;
-                            if (w0 < -1e-3f || w1 < -1e-3f || w2 < -1e-3f) continue;
-                            lTex++;
-                            float c = Eval(A * w0 + B * w1 + C * w2, Vector3.Normalize(NA * w0 + NB * w1 + NC * w2));
-                            if (c > 0) Put(0, ((x % at.FW) + at.FW) % at.FW, ((y % at.FH) + at.FH) % at.FH, c);
-                        }
-                    continue;
-                }
-
-                // cube map: if all triangle vertices are in this face's half-space, project from the center onto the face plane
-                var e0 = B - A; var e1 = C - A; var nT = Vector3.Cross(e0, e1);
-                float nA = Vector3.Dot(nT, A);
-                float d00 = Vector3.Dot(e0, e0), d01 = Vector3.Dot(e0, e1), d11 = Vector3.Dot(e1, e1), den = d00 * d11 - d01 * d01;
-                if (MathF.Abs(den) < 1e-14f) continue;
-                float iden = 1 / den;
-                for (int f = 0; f < 6; f++)
-                {
-                    float ca = Atlas.Comp(A, f), cb = Atlas.Comp(B, f), cc = Atlas.Comp(C, f);
-                    if (ca <= 0.02f || cb <= 0.02f || cc <= 0.02f) continue;
-                    var (sa, ta) = Atlas.ST(A, f, ca); var (sb, tb) = Atlas.ST(B, f, cb); var (sc, tc) = Atlas.ST(C, f, cc);
-                    float smin = MathF.Min(sa, MathF.Min(sb, sc)), smax = MathF.Max(sa, MathF.Max(sb, sc));
-                    float tmin = MathF.Min(ta, MathF.Min(tb, tc)), tmax = MathF.Max(ta, MathF.Max(tb, tc));
-                    if (smax < -1 || smin > 1 || tmax < -1 || tmin > 1) continue;
-                    int x0 = Math.Max(0, (int)MathF.Floor((smin + 1) * 0.5f * at.FW - 0.5f)), x1 = Math.Min(at.FW - 1, (int)MathF.Ceiling((smax + 1) * 0.5f * at.FW - 0.5f));
-                    int y0 = Math.Max(0, (int)MathF.Floor((tmin + 1) * 0.5f * at.FH - 0.5f)), y1 = Math.Min(at.FH - 1, (int)MathF.Ceiling((tmax + 1) * 0.5f * at.FH - 0.5f));
-                    for (int y = y0; y <= y1; y++)
-                    {
-                        float tt = (y + 0.5f) * 2f / at.FH - 1;
-                        for (int x = x0; x <= x1; x++)
-                        {
-                            float ss = (x + 0.5f) * 2f / at.FW - 1;
-                            var d = Atlas.Dir(f, ss, tt);
-                            float dd = Vector3.Dot(nT, d);
-                            if (MathF.Abs(dd) < 1e-12f) continue;
-                            float k = nA / dd;
-                            if (k <= 0) continue;
-                            var P = d * k;
-                            var v2 = P - A;
-                            float d20 = Vector3.Dot(v2, e0), d21 = Vector3.Dot(v2, e1);
-                            float wb = (d11 * d20 - d01 * d21) * iden, wc = (d00 * d21 - d01 * d20) * iden, wa = 1 - wb - wc;
-                            if (wa < -1e-3f || wb < -1e-3f || wc < -1e-3f) continue;
-                            lTex++;
-                            float c = Eval(P, Vector3.Normalize(NA * wa + NB * wb + NC * wc));
-                            if (c > 0) Put(f, x, y, c);
-                        }
-                    }
-                }
+                Texels(at, A, B, C, NA, NB, NC, (f, x, y, P, n) => { lTex++; float c = Eval(P, n); if (c > 0) Put(f, x, y, c); });
             }
             Interlocked.Add(ref nTex, lTex);
         });
@@ -839,35 +795,103 @@ public static unsafe partial class Obj3DRender
         bool erase = s.Erase;
         Parallel.For(0, cov.Length, ti =>
         {
-            var ct = cov[ti];
-            if (ct == null) return;
-            var old = tiles[ti];
-            if (erase && old == null) return;
-            var nt2 = old != null ? (byte[])old.Clone() : new byte[PaintTex.TT * 4];
-            bool anyA = false;
-            for (int i = 0; i < PaintTex.TT; i++)
-            {
-                int o = i << 2;
-                if (ct[i] != 0)
-                {
-                    float a = op * ct[i] * (1f / 255f);
-                    float A0 = nt2[o + 3] * (1f / 255f);
-                    if (erase) nt2[o + 3] = (byte)(A0 * (1 - a) * 255 + 0.5f);
-                    else
-                    {
-                        float oa = a + A0 * (1 - a), k0 = A0 * (1 - a) / oa, k1 = a / oa;
-                        nt2[o] = Enc(Lin8[nt2[o]] * k0 + col.X * k1);
-                        nt2[o + 1] = Enc(Lin8[nt2[o + 1]] * k0 + col.Y * k1);
-                        nt2[o + 2] = Enc(Lin8[nt2[o + 2]] * k0 + col.Z * k1);
-                        nt2[o + 3] = (byte)Math.Min(255, (int)(oa * 255 + 0.5f));
-                    }
-                }
-                if (nt2[o + 3] != 0) anyA = true;
-            }
-            tiles[ti] = anyA ? nt2 : null;
+            if (cov[ti] != null) tiles[ti] = MixTile(tiles[ti], cov[ti], col, op, erase);
         });
         LastBakeMs = sw.Elapsed.TotalMilliseconds; LastBakeTris = nTri; LastBakeTexels = nTex;
         return new PaintTex(at.Torus, tiles);
+    }
+
+    /// <summary>Lays a color over a texture tile where ct says so (or takes the paint away). Returns a new tile, null if it is empty.</summary>
+    static byte[] MixTile(byte[] old, byte[] ct, Vector3 col, float op, bool erase)
+    {
+        if (erase && old == null) return null;
+        var nt2 = old != null ? (byte[])old.Clone() : new byte[PaintTex.TT * 4];
+        bool anyA = false;
+        for (int i = 0; i < PaintTex.TT; i++)
+        {
+            int o = i << 2;
+            if (ct[i] != 0)
+            {
+                float a = op * ct[i] * (1f / 255f);
+                float A0 = nt2[o + 3] * (1f / 255f);
+                if (erase) nt2[o + 3] = (byte)(A0 * (1 - a) * 255 + 0.5f);
+                else
+                {
+                    float oa = a + A0 * (1 - a), k0 = A0 * (1 - a) / oa, k1 = a / oa;
+                    nt2[o] = Enc(Lin8[nt2[o]] * k0 + col.X * k1);
+                    nt2[o + 1] = Enc(Lin8[nt2[o + 1]] * k0 + col.Y * k1);
+                    nt2[o + 2] = Enc(Lin8[nt2[o + 2]] * k0 + col.Z * k1);
+                    nt2[o + 3] = (byte)Math.Min(255, (int)(oa * 255 + 0.5f));
+                }
+            }
+            if (nt2[o + 3] != 0) anyA = true;
+        }
+        return anyA ? nt2 : null;
+    }
+
+    /// <summary>Goes through the texture pixels a triangle covers: f(face, x, y, point on the surface, normal there).</summary>
+    static void Texels(Atlas at, Vector3 A, Vector3 B, Vector3 C, Vector3 NA, Vector3 NB, Vector3 NC, Action<int, int, int, Vector3, Vector3> f3)
+    {
+        if (at.Torus)
+        {
+            at.Map(A, out _, out float ua, out float va); at.Map(B, out _, out float ub, out float vb); at.Map(C, out _, out float uc, out float vc);
+            float W = at.FW, H = at.FH;
+            if (MathF.Max(ua, MathF.Max(ub, uc)) - MathF.Min(ua, MathF.Min(ub, uc)) > W / 2) { if (ua < W / 2) ua += W; if (ub < W / 2) ub += W; if (uc < W / 2) uc += W; }
+            if (MathF.Max(va, MathF.Max(vb, vc)) - MathF.Min(va, MathF.Min(vb, vc)) > H / 2) { if (va < H / 2) va += H; if (vb < H / 2) vb += H; if (vc < H / 2) vc += H; }
+            float area = (ub - ua) * (vc - va) - (vb - va) * (uc - ua);
+            if (MathF.Abs(area) < 1e-9f) return;
+            float inv = 1 / area;
+            int x0 = (int)MathF.Ceiling(MathF.Min(ua, MathF.Min(ub, uc)) - 0.5f), x1 = (int)MathF.Floor(MathF.Max(ua, MathF.Max(ub, uc)) - 0.5f);
+            int y0 = (int)MathF.Ceiling(MathF.Min(va, MathF.Min(vb, vc)) - 0.5f), y1 = (int)MathF.Floor(MathF.Max(va, MathF.Max(vb, vc)) - 0.5f);
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float fx = x + 0.5f, fy = y + 0.5f;
+                    float w0 = ((ub - fx) * (vc - fy) - (vb - fy) * (uc - fx)) * inv;
+                    float w1 = ((uc - fx) * (va - fy) - (vc - fy) * (ua - fx)) * inv;
+                    float w2 = 1 - w0 - w1;
+                    if (w0 < -1e-3f || w1 < -1e-3f || w2 < -1e-3f) continue;
+                    f3(0, ((x % at.FW) + at.FW) % at.FW, ((y % at.FH) + at.FH) % at.FH, A * w0 + B * w1 + C * w2, Vector3.Normalize(NA * w0 + NB * w1 + NC * w2));
+                }
+            return;
+        }
+
+        // cube map: if all triangle vertices are in this face's half-space, project from the center onto the face plane
+        var e0 = B - A; var e1 = C - A; var nT = Vector3.Cross(e0, e1);
+        float nA = Vector3.Dot(nT, A);
+        float d00 = Vector3.Dot(e0, e0), d01 = Vector3.Dot(e0, e1), d11 = Vector3.Dot(e1, e1), den = d00 * d11 - d01 * d01;
+        if (MathF.Abs(den) < 1e-14f) return;
+        float iden = 1 / den;
+        for (int f = 0; f < 6; f++)
+        {
+            float ca = Atlas.Comp(A, f), cb = Atlas.Comp(B, f), cc = Atlas.Comp(C, f);
+            if (ca <= 0.02f || cb <= 0.02f || cc <= 0.02f) continue;
+            var (sa, ta) = Atlas.ST(A, f, ca); var (sb, tb) = Atlas.ST(B, f, cb); var (sc, tc) = Atlas.ST(C, f, cc);
+            float smin = MathF.Min(sa, MathF.Min(sb, sc)), smax = MathF.Max(sa, MathF.Max(sb, sc));
+            float tmin = MathF.Min(ta, MathF.Min(tb, tc)), tmax = MathF.Max(ta, MathF.Max(tb, tc));
+            if (smax < -1 || smin > 1 || tmax < -1 || tmin > 1) continue;
+            int x0 = Math.Max(0, (int)MathF.Floor((smin + 1) * 0.5f * at.FW - 0.5f)), x1 = Math.Min(at.FW - 1, (int)MathF.Ceiling((smax + 1) * 0.5f * at.FW - 0.5f));
+            int y0 = Math.Max(0, (int)MathF.Floor((tmin + 1) * 0.5f * at.FH - 0.5f)), y1 = Math.Min(at.FH - 1, (int)MathF.Ceiling((tmax + 1) * 0.5f * at.FH - 0.5f));
+            for (int y = y0; y <= y1; y++)
+            {
+                float tt = (y + 0.5f) * 2f / at.FH - 1;
+                for (int x = x0; x <= x1; x++)
+                {
+                    float ss = (x + 0.5f) * 2f / at.FW - 1;
+                    var d = Atlas.Dir(f, ss, tt);
+                    float dd = Vector3.Dot(nT, d);
+                    if (MathF.Abs(dd) < 1e-12f) continue;
+                    float k = nA / dd;
+                    if (k <= 0) continue;
+                    var P = d * k;
+                    var v2 = P - A;
+                    float d20 = Vector3.Dot(v2, e0), d21 = Vector3.Dot(v2, e1);
+                    float wb = (d11 * d20 - d01 * d21) * iden, wc = (d00 * d21 - d01 * d20) * iden, wa = 1 - wb - wc;
+                    if (wa < -1e-3f || wb < -1e-3f || wc < -1e-3f) continue;
+                    f3(f, x, y, P, Vector3.Normalize(NA * wa + NB * wb + NC * wc));
+                }
+            }
+        }
     }
 
     /// <summary>From image pixels (size square) to view ndc: ndc = ((x - c0) / K, -(y - c0) / K).</summary>
@@ -882,27 +906,22 @@ public static unsafe partial class Obj3DRender
     static float ProjK(float size) => ProjK(size, Dist);
     static float ProjK(float size, float d) => 0.43f * size * MathF.Sqrt(d * d - 1);
 
-    /// <summary>The surface point under point (x, y) of the image (info.Size square); null if it misses.
-    /// Uses the same projection as rendering, so it matches what is seen on screen exactly.</summary>
-    public static Hit3D? Pick(Obj3DInfo info, float x, float y)
+    /// <summary>Where a ray (object space, any length) first meets the object: t along the ray, the point and the normal there.</summary>
+    internal static bool RayMesh(string kind, Vector3 st, Vector3 o, Vector3 dir, out float best, out Vector3 hp, out Vector3 n)
     {
-        int size = Math.Clamp(info.Size, 4, 4096);
-        float K = ProjK(size), c0 = size / 2f;
-        var dv = Vector3.Normalize(new Vector3((x - c0) / K, -(y - c0) / K, -1));
-        var R = M3.Euler(info.Yaw, info.Pitch, info.Roll);
-        var o = R.ApplyT(Cam); var dir = R.ApplyT(dv);
+        best = float.MaxValue; hp = n = default;
         // bounding sphere
-        float bq = Vector3.Dot(o, dir), cq = o.LengthSquared() - 1.0004f;
-        if (bq * bq - cq < 0) return null;
-        var mesh = Get(info.Kind);
+        float aq = dir.LengthSquared(), bq = Vector3.Dot(o, dir), cq = o.LengthSquared() - 1.0004f;
+        if (bq * bq - aq * cq < 0) return false;
+        var mesh = Get(kind, st);
         var P = mesh.P; var I = mesh.I;
-        float best = float.MaxValue; int bt = -1; float bu = 0, bv = 0;
+        int bt = -1; float bu = 0, bv = 0;
         for (int t = 0; t < I.Length; t += 3)
         {
             var a = P[I[t]]; var e1 = P[I[t + 1]] - a; var e2 = P[I[t + 2]] - a;
             var pv = Vector3.Cross(dir, e2);
             float det = Vector3.Dot(e1, pv);
-            if (MathF.Abs(det) < 1e-12f) continue;
+            if (MathF.Abs(det) < 1e-16f) continue;
             float inv = 1 / det;
             var tv = o - a;
             float u = Vector3.Dot(tv, pv) * inv;
@@ -913,9 +932,22 @@ public static unsafe partial class Obj3DRender
             float tt = Vector3.Dot(e2, qv) * inv;
             if (tt > 1e-4f && tt < best) { best = tt; bt = t; bu = u; bv = v; }
         }
-        if (bt < 0) return null;
-        var hp = o + dir * best;
-        var n = Vector3.Normalize(mesh.N[I[bt]] * (1 - bu - bv) + mesh.N[I[bt + 1]] * bu + mesh.N[I[bt + 2]] * bv);
+        if (bt < 0) return false;
+        hp = o + dir * best;
+        n = Vector3.Normalize(mesh.N[I[bt]] * (1 - bu - bv) + mesh.N[I[bt + 1]] * bu + mesh.N[I[bt + 2]] * bv);
+        return true;
+    }
+
+    /// <summary>The surface point under point (x, y) of the image (info.Size square); null if it misses.
+    /// Uses the same projection as rendering, so it matches what is seen on screen exactly.</summary>
+    public static Hit3D? Pick(Obj3DInfo info, float x, float y)
+    {
+        int size = Math.Clamp(info.Size, 4, 4096);
+        float K = ProjK(size), c0 = size / 2f;
+        var dv = Vector3.Normalize(new Vector3((x - c0) / K, -(y - c0) / K, -1));
+        var R = M3.Euler(info.Yaw, info.Pitch, info.Roll);
+        var o = R.ApplyT(Cam); var dir = R.ApplyT(dv);
+        if (!RayMesh(info.Kind, info.St, o, dir, out float best, out var hp, out var n)) return null;
         float pz = Dist + dv.Z * best; // z in view space
         return new Hit3D(hp, n, -dir, (Dist - pz) / K);
     }
@@ -969,11 +1001,28 @@ public static unsafe partial class Obj3DRender
     /// <summary>The object's bounding box within the image (0..1 fractions; box = info.Size square).</summary>
     public static SKRect Extent(Obj3DInfo info)
     {
-        var mesh = Get(info.Kind);
+        var mesh = Get(info.Kind, info.St);
         int n = mesh.P.Length;
         var vp = new Vector3[n]; var sx = new float[n]; var sy = new float[n]; var sz = new float[n]; var iw = new float[n];
         Project(mesh, M3.Euler(info.Yaw, info.Pitch, info.Roll), 1f, vp, sx, sy, sz, iw);
         return new SKRect(sx.Min(), sy.Min(), sx.Max(), sy.Max());
+    }
+
+    /// <summary>Extent for a shape and pose that change with every mouse move (nothing is kept).</summary>
+    public static SKRect Extent(string kind, Vector3 st, M3 R)
+    {
+        var map = st / Span(kind, st); float K = ProjK(1), x0 = float.MaxValue, y0 = x0, x1 = float.MinValue, y1 = x1;
+        foreach (var q in Get(kind).P) { var p = R.Apply(q * map); float w = K / (Dist - p.Z), x = 0.5f + p.X * w, y = 0.5f - p.Y * w; x0 = MathF.Min(x0, x); x1 = MathF.Max(x1, x); y0 = MathF.Min(y0, y); y1 = MathF.Max(y1, y); }
+        return new SKRect(x0, y0, x1, y1);
+    }
+
+    /// <summary>The object's own axis (0..2) that points most along a direction given in the view.</summary>
+    public static int AxisAlong(M3 R, Vector3 dir) { var a = Vector3.Abs(R.ApplyT(dir)); return a.X >= a.Y && a.X >= a.Z ? 0 : a.Y >= a.Z ? 1 : 2; }
+    public static Vector3 Widen(Vector3 st, int axis, float f) => axis == 0 ? st with { X = st.X * f } : axis == 1 ? st with { Y = st.Y * f } : st with { Z = st.Z * f };
+    /// <summary>Finds the factor (0.04 .. 25) for which measure reaches the wanted value; measure grows with the factor.</summary>
+    public static float Solve(float want, Func<float, float> measure)
+    {
+        float lo = MathF.Log(0.04f), hi = MathF.Log(25); for (int i = 0; i < 16; i++) { float m = (lo + hi) / 2; if (measure(MathF.Exp(m)) < want) lo = m; else hi = m; } return MathF.Exp((lo + hi) / 2);
     }
 
     /// <summary>Centered object image of size info.Size × info.Size on a transparent background.</summary>
@@ -989,7 +1038,7 @@ public static unsafe partial class Obj3DRender
         int size = Math.Clamp(info.Size, 4, 4096);
         if (ss <= 0) ss = Quality(size, false);
         int S = size * ss;
-        var mesh = Get(info.Kind);
+        var mesh = Get(info.Kind, info.St);
         var R = M3.Euler(info.Yaw, info.Pitch, info.Roll);
         var keyPos = LightPos(info.LX, info.LY);
         var rg = SKRectI.Intersect(region ?? new SKRectI(0, 0, size, size), new SKRectI(0, 0, size, size));
@@ -1012,7 +1061,7 @@ public static unsafe partial class Obj3DRender
         float lop = live == null ? 0 : Math.Clamp(live.Opacity, 0f, 1f);
         var lmask = live?.Mask;
         float Kout = ProjK(size), c0o = size / 2f, pxN = 1f / Kout;
-        var mP = mesh.P; var mN = mesh.N; bool gloss = info.Gloss;
+        var mP = mesh.Src; var mN = mesh.N; bool gloss = info.Gloss;
         bool paintAny = tex != null || lg != null;
 
         int Sx0 = rg.Left * ss, Sy0 = rg.Top * ss, Sw = rg.Width * ss, Sh = rg.Height * ss;

@@ -230,7 +230,7 @@ public partial class MainWindow
     void SetPrimary(Layer L)
     {
         selPrimary = L;
-        if (Doc.Active != L) { DocOps.SetActive(Doc, L); if (View.V3.Visible) View.InvalidateAll(); }
+        if (Doc.Active != L) { DocOps.SetActive(Doc, L); if (View.V3.Visible) View.V3.Choose(); }
         else RefreshLayers();
     }
 
