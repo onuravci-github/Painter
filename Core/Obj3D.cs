@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using SkiaSharp;
+using Simd = System.Numerics.Vector;
 
 namespace Painter;
 
@@ -46,6 +47,8 @@ public readonly struct M3
     }
     static float Round(float d) => MathF.Round(d * 100f) / 100f;
 
+    public float Det => A * (E * I - F * H) - B * (D * I - F * G) + C * (D * H - E * G);
+
     /// <summary>Cleans up accumulated floating-point error.</summary>
     public M3 Orthonormal()
     {
@@ -72,7 +75,10 @@ public static unsafe partial class Obj3DRender
     // ======================= meshes =======================
 
     /// <summary>Src: the points before widening (the paint texture is laid out on them); Map: Src × Map = P.</summary>
-    internal sealed class Mesh { public Vector3[] P, N, Src; public int[] I; public Vector3 Map = Vector3.One; }
+    internal sealed class Mesh {
+        Vector3[] faces;
+        /// <summary>Direction of every triangle.</summary>
+        public Vector3[] Faces { get { if (faces != null) return faces; var f = new Vector3[I.Length / 3]; for (int t = 0; t < f.Length; t++) f[t] = Vector3.Normalize(N[I[t * 3]] + N[I[t * 3 + 1]] + N[I[t * 3 + 2]]); return faces = f; } } public Vector3[] P, N, Src; public int[] I; public Vector3 Map = Vector3.One; }
 
     sealed class MB
     {
@@ -174,7 +180,14 @@ public static unsafe partial class Obj3DRender
             foreach (var p in P) { mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p); }
             var c = (mn + mx) / 2; float r = 0;
             foreach (var p in P) r = MathF.Max(r, (p - c).Length());
-            var q = P.Select(p => (p - c) / r).ToArray(); return new Mesh { P = q, Src = q, N = N.ToArray(), I = I.ToArray() };
+            var q = P.Select(p => (p - c) / r).ToArray(); var idx = new List<int>(I.Count);
+            // every triangle turns the same way round seen from outside; empty ones (at the poles) are left out
+            for (int t = 0; t < I.Count; t += 3)
+            {
+                int a = I[t], b = I[t + 1], e = I[t + 2]; var f = Vector3.Cross(q[b] - q[a], q[e] - q[a]); if (f.LengthSquared() < 1e-16f) continue;
+                if (Vector3.Dot(f, N[a] + N[b] + N[e]) < 0) (b, e) = (e, b); idx.Add(a); idx.Add(b); idx.Add(e);
+            }
+            return new Mesh { P = q, Src = q, N = N.ToArray(), I = idx.ToArray() };
         }
     }
 
@@ -374,9 +387,10 @@ public static unsafe partial class Obj3DRender
         }
     }
 
-    static Vector3 Shade(Vector3 n, Vector3 P, in Mat m, Vector3 KeyPos)
+    /// <summary>eye: the camera, seen from the object's center (object = unit sphere).</summary>
+    internal static Vector3 Shade(Vector3 n, Vector3 P, in Mat m, Vector3 KeyPos, Vector3 eye)
     {
-        var v = Vector3.Normalize(Cam - P);
+        var v = Vector3.Normalize(eye - P);
         float nv = Vector3.Dot(n, v);
         if (nv < 0) { n = Vector3.Normalize(n - v * (nv * 1.02f)); nv = 0; }
         float hemi = 0.5f + 0.5f * n.Y;
@@ -407,18 +421,60 @@ public static unsafe partial class Obj3DRender
             // reflected environment: light above, mid gray below; brighter on the key light side (so the faces stand apart)
             var env = Vector3.Lerp(EnvGround, EnvSky, Smooth(-0.35f, 0.55f, r.Y)) * (0.62f + 0.5f * Smooth(-0.5f, 0.9f, Vector3.Dot(r, l)));
             col = col * (1 - fr * 0.55f) + env * (fr * 0.55f);
-            float s = MathF.Pow(nh, 200f) * 1.5f + MathF.Pow(nh, 36f) * 0.20f + MathF.Pow(nh, 9f) * 0.07f;
+            float h2 = nh * nh, h4 = h2 * h2, h8 = h4 * h4, h32 = h8 * h8 * (h8 * h8), h64 = h32 * h32, s = h64 * h64 * h64 * h8 * 1.5f + h32 * h4 * 0.20f + h8 * nh * 0.07f; // powers 200, 36, 9
             var hf = Vector3.Normalize(FillDir + v);
             s *= att;
-            s += MathF.Pow(MathF.Max(0, Vector3.Dot(n, hf)), 30f) * 0.07f;
+            float f1 = MathF.Max(0, Vector3.Dot(n, hf)), f2 = f1 * f1, f4 = f2 * f2, f8 = f4 * f4; s += f8 * f8 * f8 * f4 * f2 * 0.07f; // power 30
             col += KeyCol * s;
         }
         else
         {
-            col += KeyCol * (MathF.Pow(nh, 10f) * 0.06f * att + kd * kd * kd * 0.045f); // very bright faces get a bit lighter
+            float h2n = nh * nh; col += KeyCol * (h2n * h2n * h2n * h2n * h2n * 0.06f * att + kd * kd * kd * 0.045f); // very bright faces get a bit lighter
             col += Sky * (edge * edge * edge * 0.16f * hemi);
         }
         return col;
+    }
+
+    /// <summary>The same light for many points at once (as many together as the processor can), with the soft ceiling and limited to 0…1.
+    /// b holds nine rows of `row` numbers: normal x y z (any length), point x y z, and the result red green blue.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    internal static void ShadeMany(float* b, int row, int count, in Mat m, Vector3 key, Vector3 eye)
+    {
+        int W = Vector<float>.Count; Vector<float> C(float v) => new(v);
+        var one = Vector<float>.One; var zero = Vector<float>.Zero; var half = C(0.5f); Vector<float> ex = C(eye.X), ey = C(eye.Y), ez = C(eye.Z), kx = C(key.X), ky = C(key.Y), kz = C(key.Z), kd0c = C(KeyD0);
+        Vector<float> fx = C(FillDir.X), fy = C(FillDir.Y), fz = C(FillDir.Z); Vector<float> soft = C(0.8f), fifth = C(0.2f), minus5 = C(-5f);
+        static Vector<float> Step(Vector<float> x, float e0, float e1) { var t = Simd.Min(Simd.Max((x - new Vector<float>(e0)) * new Vector<float>(1 / (e1 - e0)), Vector<float>.Zero), Vector<float>.One); return t * t * (new Vector<float>(3f) - (t + t)); }
+        for (int i = 0; i < count; i += W)
+        {
+            Vector<float> nx = Simd.Load(b + i), ny = Simd.Load(b + row + i), nz = Simd.Load(b + row * 2 + i), px = Simd.Load(b + row * 3 + i), py = Simd.Load(b + row * 4 + i), pz = Simd.Load(b + row * 5 + i);
+            var q = one / Simd.SquareRoot(nx * nx + ny * ny + nz * nz); nx *= q; ny *= q; nz *= q;
+            Vector<float> vx = ex - px, vy = ey - py, vz = ez - pz; q = one / Simd.SquareRoot(vx * vx + vy * vy + vz * vz); vx *= q; vy *= q; vz *= q;
+            var nv = nx * vx + ny * vy + nz * vz; var back = Simd.LessThan(nv, zero);
+            if (Simd.LessThanAny(nv, zero)) { var k = Simd.ConditionalSelect(back, nv * C(1.02f), zero); nx -= vx * k; ny -= vy * k; nz -= vz * k; q = one / Simd.SquareRoot(nx * nx + ny * ny + nz * nz); nx *= q; ny *= q; nz *= q; nv = Simd.Max(nv, zero); }
+            var hemi = half + half * ny; Vector<float> lx = kx - px, ly = ky - py, lz = kz - pz; q = one / Simd.SquareRoot(lx * lx + ly * ly + lz * lz); lx *= q; ly *= q; lz *= q; var att = kd0c * q;
+            var kd0 = Simd.Max(zero, (nx * lx + ny * ly + nz * lz + C(0.04f)) * C(1 / 1.04f)); var kd = kd0 * Simd.SquareRoot(kd0) * att; var fd = Simd.Max(zero, (nx * fx + ny * fy + nz * fz + C(0.15f)) * C(1 / 1.15f));
+            var up = C(0.86f) + C(0.16f) * Simd.Min(Simd.Max(py * half + half, zero), one); var ki = kd * C(KeyI); var fi = fd * C(FillI);
+            Vector<float> lr = (C(Ground.X) + C(Sky.X - Ground.X) * hemi) * up + C(KeyCol.X) * ki + C(FillCol.X) * fi, lg = (C(Ground.Y) + C(Sky.Y - Ground.Y) * hemi) * up + C(KeyCol.Y) * ki + C(FillCol.Y) * fi, lb = (C(Ground.Z) + C(Sky.Z - Ground.Z) * hemi) * up + C(KeyCol.Z) * ki + C(FillCol.Z) * fi;
+            var st = Step(C(0.2126f) * lr + C(0.7152f) * lg + C(0.0722f) * lb, 0.75f, 0.12f) * C(0.85f); var dn = one - hemi;
+            Vector<float> r = (C(m.Base.X) + C(m.Sat.X - m.Base.X) * st) * lr + C(m.Base.X * m.Base.X * 0.16f + m.Base.X * 0.035f) * dn, g = (C(m.Base.Y) + C(m.Sat.Y - m.Base.Y) * st) * lg + C(m.Base.Y * m.Base.Y * 0.16f + m.Base.Y * 0.035f) * dn, bl = (C(m.Base.Z) + C(m.Sat.Z - m.Base.Z) * st) * lb + C(m.Base.Z * m.Base.Z * 0.16f + m.Base.Z * 0.035f) * dn;
+            Vector<float> hx = lx + vx, hy = ly + vy, hz = lz + vz; q = one / Simd.SquareRoot(hx * hx + hy * hy + hz * hz); var nh = Simd.Max(zero, (nx * hx + ny * hy + nz * hz) * q); var edge = one - nv; var h2 = nh * nh;
+            if (m.Gloss)
+            {
+                var e2 = edge * edge; var fr = (C(0.04f) + C(0.96f) * e2 * e2 * edge) * C(0.55f); var two = nv + nv; Vector<float> rx = nx * two - vx, ry = ny * two - vy, rz = nz * two - vz;
+                var sky = Step(ry, -0.35f, 0.55f); var ek = (C(0.62f) + half * Step(rx * lx + ry * ly + rz * lz, -0.5f, 0.9f)) * fr; var keep = one - fr;
+                r = r * keep + (C(EnvGround.X) + C(EnvSky.X - EnvGround.X) * sky) * ek; g = g * keep + (C(EnvGround.Y) + C(EnvSky.Y - EnvGround.Y) * sky) * ek; bl = bl * keep + (C(EnvGround.Z) + C(EnvSky.Z - EnvGround.Z) * sky) * ek;
+                Vector<float> h4 = h2 * h2, h8 = h4 * h4, h16 = h8 * h8, h32 = h16 * h16, h64 = h32 * h32; var s = (h64 * h64 * h64 * h8 * C(1.5f) + h32 * h4 * C(0.20f) + h8 * nh * C(0.07f)) * att;
+                Vector<float> ax = fx + vx, ay = fy + vy, az = fz + vz; q = one / Simd.SquareRoot(ax * ax + ay * ay + az * az); Vector<float> f1 = Simd.Max(zero, (nx * ax + ny * ay + nz * az) * q), f2 = f1 * f1, f4 = f2 * f2, f8 = f4 * f4; s += f8 * f8 * f8 * f4 * f2 * C(0.07f);
+                r += C(KeyCol.X) * s; g += C(KeyCol.Y) * s; bl += C(KeyCol.Z) * s;
+            }
+            else
+            {
+                var s = h2 * h2 * h2 * h2 * h2 * C(0.06f) * att + kd * kd * kd * C(0.045f); var rim = edge * edge * edge * C(0.16f) * hemi;
+                r += C(KeyCol.X) * s + C(Sky.X) * rim; g += C(KeyCol.Y) * s + C(Sky.Y) * rim; bl += C(KeyCol.Z) * s + C(Sky.Z) * rim;
+            }
+            Vector<float> Top(Vector<float> x) => Simd.LessThanOrEqualAll(x, soft) ? Simd.Max(x, zero) : Simd.Max(Simd.ConditionalSelect(Simd.LessThanOrEqual(x, soft), x, Simd.Min(one, soft + fifth * (one - Simd.Exp((x - soft) * minus5)))), zero);
+            Simd.Store(Top(r), b + row * 6 + i); Simd.Store(Top(g), b + row * 7 + i); Simd.Store(Top(bl), b + row * 8 + i);
+        }
     }
 
     // ======================= surface paint =======================
@@ -903,7 +959,7 @@ public static unsafe partial class Obj3DRender
     /// per image pixel at that depth.</summary>
     public readonly record struct Hit3D(Vector3 P, Vector3 N, Vector3 D, float UnitsPerPx);
 
-    static float ProjK(float size) => ProjK(size, Dist);
+    internal static float ProjK(float size) => ProjK(size, Dist);
     static float ProjK(float size, float d) => 0.43f * size * MathF.Sqrt(d * d - 1);
 
     /// <summary>Where a ray (object space, any length) first meets the object: t along the ray, the point and the normal there.</summary>
@@ -953,15 +1009,6 @@ public static unsafe partial class Obj3DRender
     }
 
     // ======================= rasterization =======================
-
-    static readonly object renderLock = new();
-    static float[] zbuf, bw0, bw1; static int[] tbuf;
-    const int KeepSamples = 1700 * 1700;
-    // large intermediate buffers are released a few seconds after the last render (so ~45 MB doesn't stay in memory)
-    static readonly System.Threading.Timer freeTimer = new(_ => { lock (renderLock) { zbuf = bw0 = bw1 = null; tbuf = null; } }, null, Timeout.Infinite, Timeout.Infinite);
-
-    /// <summary>Supersampling factor: up to 4 for edges in the final render, lighter during live rotation.</summary>
-    public static int Quality(int size, bool live) => live ? Math.Clamp(1300 / Math.Max(1, size), 1, 3) : Math.Clamp(2400 / Math.Max(1, size), 1, 4);
 
     /// <summary>Initial pose per kind: so the inside/top is visible (the torus hole, the cylinder cap).</summary>
     public static (float yaw, float pitch, float roll) DefaultPose(string kind) => kind switch
@@ -1025,172 +1072,15 @@ public static unsafe partial class Obj3DRender
         float lo = MathF.Log(0.04f), hi = MathF.Log(25); for (int i = 0; i < 16; i++) { float m = (lo + hi) / 2; if (measure(MathF.Exp(m)) < want) lo = m; else hi = m; } return MathF.Exp((lo + hi) / 2);
     }
 
-    /// <summary>Centered object image of size info.Size × info.Size on a transparent background.</summary>
-    public static SKBitmap Render(Obj3DInfo info) => Render(info, 0);
-
-    /// <summary>ss: supersampling factor (0 = best for the size; 1-2 for a fast preview while dragging).</summary>
-    public static SKBitmap Render(Obj3DInfo info, int ss) => Render(info, ss, null, null, null);
-
-    /// <summary>live: the stroke being painted, not yet baked into the texture (painted from this pose). into + region: draws only this
-    /// region (image pixels) over the given bitmap (during live painting only the area under the new dabs changes).</summary>
-    public static SKBitmap Render(Obj3DInfo info, int ss, Paint3D live, SKBitmap into, SKRectI? region)
+    /// <summary>Centered object image of size info.Size × info.Size on a transparent background (for lists, icons and older versions
+    /// that open the file; the canvas is drawn from the mesh, see ObjDraw).</summary>
+    public static SKBitmap Render(Obj3DInfo info)
     {
-        int size = Math.Clamp(info.Size, 4, 4096);
-        if (ss <= 0) ss = Quality(size, false);
-        int S = size * ss;
-        var mesh = Get(info.Kind, info.St);
-        var R = M3.Euler(info.Yaw, info.Pitch, info.Roll);
-        var keyPos = LightPos(info.LX, info.LY);
-        var rg = SKRectI.Intersect(region ?? new SKRectI(0, 0, size, size), new SKRectI(0, 0, size, size));
-        if (into != null && (into.Width != size || into.Height != size)) into = null;
-        if (into == null) rg = new SKRectI(0, 0, size, size);
-        var bmp = into ?? Pix.New(size, size);
-        if (rg.IsEmpty) return bmp;
-
-        int nv = mesh.P.Length;
-        var vp = new Vector3[nv]; var sx = new float[nv]; var sy = new float[nv]; var sz = new float[nv]; var iw = new float[nv]; var vn = new Vector3[nv];
-        Project(mesh, R, S, vp, sx, sy, sz, iw);
-        for (int i = 0; i < nv; i++) vn[i] = R.Apply(mesh.N[i]);
-        var baseC = new Vector3(Lin(info.Color.Red), Lin(info.Color.Green), Lin(info.Color.Blue));
-        baseC = Vector3.Max(baseC, new Vector3(0.04f)); // keep the shape readable even for pure black (dark charcoal)
-        var mat = new Mat(baseC, info.Gloss);
-        var tex = info.Paint; var at = Atlas.For(info.Kind);
-        if (tex != null && tex.Tiles.Length != at.Tiles) tex = null;
-        var lg = live != null ? DabGrid.Build(live.Dabs, live.Hard, Dist) : null;
-        var lcol = live == null ? baseC : live.Erase ? baseC : new Vector3(Lin8[live.Color.Red], Lin8[live.Color.Green], Lin8[live.Color.Blue]);
-        float lop = live == null ? 0 : Math.Clamp(live.Opacity, 0f, 1f);
-        var lmask = live?.Mask;
-        float Kout = ProjK(size), c0o = size / 2f, pxN = 1f / Kout;
-        var mP = mesh.Src; var mN = mesh.N; bool gloss = info.Gloss;
-        bool paintAny = tex != null || lg != null;
-
-        int Sx0 = rg.Left * ss, Sy0 = rg.Top * ss, Sw = rg.Width * ss, Sh = rg.Height * ss;
-        lock (renderLock)
-        {
-            freeTimer.Change(Timeout.Infinite, Timeout.Infinite);
-            int n = Sw * Sh;
-            float[] Z, W0, W1; int[] T;
-            if (n <= KeepSamples)
-            {
-                if (zbuf == null || zbuf.Length < n) { zbuf = new float[n]; bw0 = new float[n]; bw1 = new float[n]; tbuf = new int[n]; }
-                Z = zbuf; W0 = bw0; W1 = bw1; T = tbuf;
-            }
-            else { Z = new float[n]; W0 = new float[n]; W1 = new float[n]; T = new int[n]; }
-            var idx = mesh.I;
-            int nt = idx.Length / 3;
-
-            // each band clears and rasterizes its own rows
-            int nb = Math.Min(Sh, Environment.ProcessorCount * 4);
-            int bh = (Sh + nb - 1) / nb;
-            int SxE = Sx0 + Sw - 1;
-            Parallel.For(0, nb, bi =>
-            {
-                int y0 = Sy0 + bi * bh, y1 = Math.Min(Sy0 + Sh, y0 + bh);
-                if (y0 >= y1) return;
-                Array.Fill(T, -1, (y0 - Sy0) * Sw, (y1 - y0) * Sw);
-                Array.Fill(Z, float.MinValue, (y0 - Sy0) * Sw, (y1 - y0) * Sw);
-                for (int t = 0; t < nt; t++)
-                {
-                    int ia = idx[t * 3], ib = idx[t * 3 + 1], ic = idx[t * 3 + 2];
-                    float ay = sy[ia], by = sy[ib], cy = sy[ic];
-                    float minY = MathF.Min(ay, MathF.Min(by, cy)), maxY = MathF.Max(ay, MathF.Max(by, cy));
-                    int py0 = Math.Max(y0, (int)MathF.Ceiling(minY - 0.5f)), py1 = Math.Min(y1 - 1, (int)MathF.Floor(maxY - 0.5f));
-                    if (py0 > py1) continue;
-                    float ax = sx[ia], bx = sx[ib], cx = sx[ic];
-                    float minX = MathF.Min(ax, MathF.Min(bx, cx)), maxX = MathF.Max(ax, MathF.Max(bx, cx));
-                    int px0 = Math.Max(Sx0, (int)MathF.Ceiling(minX - 0.5f)), px1 = Math.Min(SxE, (int)MathF.Floor(maxX - 0.5f));
-                    if (px0 > px1) continue;
-                    float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-                    if (MathF.Abs(area) < 1e-9f) continue;
-                    float inv = 1f / area;
-                    float za = sz[ia], zb = sz[ib], zc = sz[ic];
-                    float dw0x = -(cy - by) * inv, dw1x = -(ay - cy) * inv;
-                    const float eps = -1e-5f;
-                    for (int py = py0; py <= py1; py++)
-                    {
-                        float fy = py + 0.5f, fx = px0 + 0.5f;
-                        float w0 = ((bx - fx) * (cy - fy) - (by - fy) * (cx - fx)) * inv;
-                        float w1 = ((cx - fx) * (ay - fy) - (cy - fy) * (ax - fx)) * inv;
-                        int row = (py - Sy0) * Sw - Sx0;
-                        for (int px = px0; px <= px1; px++, w0 += dw0x, w1 += dw1x)
-                        {
-                            float w2 = 1 - w0 - w1;
-                            if (w0 < eps || w1 < eps || w2 < eps) continue;
-                            float z = w0 * za + w1 * zb + w2 * zc;
-                            int o = row + px;
-                            if (z <= Z[o]) continue;
-                            Z[o] = z; T[o] = t; W0[o] = w0; W1[o] = w1;
-                        }
-                    }
-                }
-            });
-
-            // shade + downsample (premul BGRA). Weights are perspective-corrected (no lighting break along the diagonal).
-            byte* dst = (byte*)bmp.GetPixels(); int rb = bmp.RowBytes;
-            float invN = 1f / (ss * ss); int nn2 = ss * ss;
-            Parallel.For(rg.Top, rg.Bottom, oy =>
-            {
-                byte* d = dst + oy * (long)rb + rg.Left * 4;
-                for (int ox = rg.Left; ox < rg.Right; ox++, d += 4)
-                {
-                    float r = 0, g = 0, b = 0; int cnt = 0;
-                    for (int jy = 0; jy < ss; jy++)
-                    {
-                        int py = oy * ss + jy, row = (py - Sy0) * Sw - Sx0;
-                        for (int jx = 0; jx < ss; jx++)
-                        {
-                            int o = row + ox * ss + jx;
-                            int t = T[o];
-                            if (t < 0) continue;
-                            int ia = idx[t * 3], ib = idx[t * 3 + 1], ic = idx[t * 3 + 2];
-                            float q0 = W0[o] * iw[ia], q1 = W1[o] * iw[ib], q2 = (1 - W0[o] - W1[o]) * iw[ic];
-                            float qs = 1f / (q0 + q1 + q2); q0 *= qs; q1 *= qs; q2 *= qs;
-                            var nn = Vector3.Normalize(vn[ia] * q0 + vn[ib] * q1 + vn[ic] * q2);
-                            var P = vp[ia] * q0 + vp[ib] * q1 + vp[ic] * q2;
-                            Vector3 col;
-                            if (paintAny)
-                            {
-                                var alb = baseC; bool painted = false;
-                                if (tex != null)
-                                {
-                                    var po = mP[ia] * q0 + mP[ib] * q1 + mP[ic] * q2;
-                                    SampleTex(tex, at, po, out var prem, out float pa);
-                                    if (pa > 0.001f) { alb = prem + baseC * (1 - pa); painted = true; }
-                                }
-                                if (lg != null)
-                                {
-                                    float iwp = 1f / (Dist - P.Z), nx = P.X * iwp, ny = P.Y * iwp;
-                                    float cv = lg.Cover(nx, ny, pxN);
-                                    if (cv > 0)
-                                    {
-                                        float facing = Vector3.Dot(nn, Vector3.Normalize(new Vector3(-P.X, -P.Y, Dist - P.Z)));
-                                        if (facing < 0.06f) cv *= Smooth(-0.01f, 0.06f, facing);
-                                        if (lmask != null) cv *= MaskAt(lmask, size, c0o + nx * Kout, c0o - ny * Kout);
-                                        float a = lop * cv;
-                                        if (a > 0) { alb = alb * (1 - a) + lcol * a; painted = true; }
-                                    }
-                                }
-                                col = painted ? Shade(nn, P, new Mat(Vector3.Max(alb, new Vector3(0.04f)), gloss), keyPos) : Shade(nn, P, mat, keyPos);
-                            }
-                            else col = Shade(nn, P, mat, keyPos);
-                            r += ToSrgb[(int)(Math.Clamp(Soft(col.X), 0f, 1f) * 4096)];
-                            g += ToSrgb[(int)(Math.Clamp(Soft(col.Y), 0f, 1f) * 4096)];
-                            b += ToSrgb[(int)(Math.Clamp(Soft(col.Z), 0f, 1f) * 4096)];
-                            cnt++;
-                        }
-                    }
-                    if (cnt == 0) { *(uint*)d = 0; continue; }
-                    int a2 = (cnt * 255 + nn2 / 2) / nn2;
-                    d[0] = (byte)Math.Min(a2, (int)(b * invN + 0.5f)); d[1] = (byte)Math.Min(a2, (int)(g * invN + 0.5f)); d[2] = (byte)Math.Min(a2, (int)(r * invN + 0.5f));
-                    d[3] = (byte)a2;
-                }
-            });
-            freeTimer.Change(4000, Timeout.Infinite);
-        }
-        bmp.NotifyPixelsChanged();
-        return bmp;
+        int size = Math.Clamp(info.Size, 4, 4096); if (size != info.Size) info = info with { Size = size }; var b = Pix.New(size, size);
+        var pic = ObjDraw.Draw(ObjDraw.Flat(info, SKMatrix.Identity, 0, 1), new SKRectI(0, 0, size, size), info.Color, info.Gloss, info.Paint, info.Kind, LightPos(info.LX, info.LY)); if (pic == null) return b;
+        byte* p = (byte*)b.GetPixels(); for (int y = 0; y < pic.H; y++) pic.Px.AsSpan(y * pic.W, pic.W).CopyTo(new Span<uint>(p + (pic.Y + y) * (long)b.RowBytes + pic.X * 4, pic.W));
+        b.NotifyPixelsChanged(); return b;
     }
-
 }
 
 /// <summary>Surface paint of a 3D object: a texture of 32×32 tiles in object space (cube map or torus map). Immutable;

@@ -9,10 +9,9 @@ using SkiaSharp;
 namespace Painter;
 
 /// <summary>
-/// The 3D view: a real scene (Scene3D) with the canvas standing on a floor and every 3D object of the document in one space, seen through a
-/// camera that turns, moves and zooms. Objects are placed, moved along all three axes, turned, resized and painted right here; every
-/// change is written back to the object's layer, so the flat view and the file always show the same thing.
-/// While something moves the picture is drawn at a lower resolution; a moment later the sharp one is made in the background.
+/// The 3D view: the canvas and every 3D object of the document in one space (Scene3D), seen through a camera that turns, moves and zooms.
+/// Objects are made, moved, turned, resized and painted right here; every change is written back to the object's layer, so the flat view and
+/// the file always show the same thing. Every picture has the full quality, also while something moves.
 /// </summary>
 public sealed class View3D
 {
@@ -35,11 +34,10 @@ public sealed class View3D
     /// <summary>For the tests.</summary>
     internal Scene3D Scene => S;
     Doc doc; bool stale = true, flatsStale = true; SKRect flatDirty; readonly List<Layer> flatLayers = new();
-    readonly Dictionary<Layer, float> depths = new(); // where objects without a stored depth stand
 
     public View3D(CanvasView v)
     {
-        V = v; idle.Tick += (_, _) => { idle.Stop(); StartSharp(); };
+        V = v;
     }
 
     public bool On => Visible && target > 0.5f;
@@ -51,7 +49,6 @@ public sealed class View3D
     public void Enter()
     {
         if (V.Doc == null) return;
-        Obj3DTool.KeepAll(V.Doc); // new objects stay objects here instead of melting into a flat layer
         stale = flatsStale = true; bool fresh = doc != V.Doc; Sync(); if (fresh) Home(); Visible = true; target = 1; Animating = true; sw.Restart(); yawTo = float.NaN;
         V.UpdateCursor(); V.Overlay?.InvalidateVisual();
         V.InvalidateAll();
@@ -68,8 +65,8 @@ public sealed class View3D
     /// <summary>Leaves at once (another document was opened).</summary>
     public void Close()
     {
-        Cancel(); Arm(null); StopSharp(); Visible = Animating = false; t = target = 0; doc = null; depths.Clear(); S.Trim(); FreeFlats();
-        fast?.Dispose(); sharp?.Dispose(); fast = sharp = null;
+        Cancel(); Arm(null); Visible = Animating = false; t = target = 0; doc = null; S.Trim(); FreeFlats();
+        screen?.Dispose(); screen = null;
     }
 
     public void Tick()
@@ -85,7 +82,6 @@ public sealed class View3D
         {
             float k = 1 - MathF.Exp(-dt * 11); Yaw += (yawTo - Yaw) * k; Pitch += (pitchTo - Pitch) * k; ZoomMul += (zoomTo - ZoomMul) * k; look += (lookTo - look) * k;
             if (MathF.Abs(yawTo - Yaw) + MathF.Abs(pitchTo - Pitch) < 0.05f && (lookTo - look).Length() < S.Size * 0.0005f && MathF.Abs(zoomTo - ZoomMul) < 0.002f) { Yaw = yawTo; Pitch = pitchTo; ZoomMul = zoomTo; look = lookTo; yawTo = float.NaN; }
-            frame++;
         }
         Animating = t != target || !float.IsNaN(yawTo);
     }
@@ -132,23 +128,17 @@ public sealed class View3D
     public void Pixels(SKRect r)
     {
         if (!Visible) return;
-        if (V.Doc.Layers.Any(l => l.Obj3D != null) && drag != Drag.PaintCanvas) stale = true;
-        flatDirty = flatDirty.IsEmpty ? r : SKRect.Union(flatDirty, r); frame++; V.InvalidateAll();
+        if (drag != Drag.PaintCanvas) stale = true;
+        flatDirty = flatDirty.IsEmpty ? r : SKRect.Union(flatDirty, r); V.InvalidateAll();
     }
-
-    readonly record struct Known(SKBitmap Bmp, SKMatrix Xf, Obj3DInfo Info, float Op, SceneObj O);
-    readonly Dictionary<Layer, Known> known = new();
 
     /// <summary>The object of a layer: where it stands in the picture gives x, y, size and rotation; the depth is stored with it.</summary>
     static SceneObj FromLayer(Layer L)
     {
-        var info = L.Obj3D; var (_, axf) = Obj3DTool.Adopt(L, ref info); var m = axf ?? L.Xf;
+        var info = L.Obj3D; var m = L.Xf;
         var (A, s) = Axes(m); var c = m.MapPoint(info.Size / 2f, info.Size / 2f);
-        return new SceneObj { L = L, Kind = info.Kind, St = info.St, Color = info.Color, Gloss = info.Gloss, Paint = info.Paint, Alpha = L.Opacity, R = A * M3.Euler(info.Yaw, info.Pitch, info.Roll), S = UnitPx * info.Size * s, C = new Vector3(c.X, c.Y, info.Z) };
+        return new SceneObj { L = L, Kind = info.Kind, St = info.St, Color = info.Color, Gloss = info.Gloss, Paint = info.Paint, Alpha = L.Opacity, R = A * M3.Euler(info.Yaw, info.Pitch, info.Roll), S = DocScene.UnitPx * info.Size * s, C = new Vector3(c.X, c.Y, DocScene.Depth(L)) };
     }
-    /// <summary>An object's size compared to the side of its picture.</summary>
-    const float UnitPx = 0.43f;
-
     /// <summary>Rotation (and mirroring) of a layer in the scene's axes, and its scale.</summary>
     static (M3 A, float s) Axes(SKMatrix m)
     {
@@ -159,44 +149,19 @@ public sealed class View3D
 
     void Sync()
     {
-        var d = V.Doc;
-        if (doc != d) { doc = d; depths.Clear(); known.Clear(); stale = flatsStale = true; }
-        if (S.Dark != Theme.Current.Dark) { StopSharp(); S.Dark = Theme.Current.Dark; S.Changed(); frame++; }
-       
-        var st = Win?.Settings; if (st != null && (S.LX != st.LightX || S.LY != st.LightY)) { StopSharp(); S.LX = st.LightX; S.LY = st.LightY; S.Changed(); frame++; }
-        if (S.W != d.W || S.H != d.H || S.Board != !d.Transparent || S.Paper != d.Paper) { StopSharp(); S.W = d.W; S.H = d.H; S.Board = !d.Transparent; S.Paper = d.Paper; S.Changed(); flatsStale = true; }
-        if (stale && drag is Drag.None or Drag.Orbit or Drag.Pan or Drag.PaintCanvas)
+        var d = V.Doc; if (doc != d) { doc = d; stale = flatsStale = true; } S.Dark = Theme.Current.Dark; if (dark != S.Dark) { dark = S.Dark; S.CanvasChanged(); }
+        var st = Win?.Settings; if (st != null && (S.LX != st.LightX || S.LY != st.LightY)) { S.LX = st.LightX; S.LY = st.LightY; S.CanvasChanged(); }
+        if (S.W != d.W || S.H != d.H || S.Board != !d.Transparent || paper != d.Paper) { S.W = d.W; S.H = d.H; S.Board = !d.Transparent; paper = d.Paper; flatsStale = true; }
+        if (stale && (obj == null || drag is Drag.PaintCanvas))
         {
-            stale = false; frame++; StopSharp(); S.Objects.Clear(); S.Changed();
-            foreach (var L in d.Layers)
-            {
-                if (L.Obj3D == null || !L.Visible || L.Opacity <= 0.02f || L.EditHidden) continue;
-                if (!known.TryGetValue(L, out var k) || k.Bmp != L.Bmp || !k.Xf.Equals(L.Xf) || k.Info != L.Obj3D || k.Op != L.Opacity) known[L] = k = new Known(L.Bmp, L.Xf, L.Obj3D, L.Opacity, FromLayer(L));
-                var o = k.O.Clone(); o.C = new Vector3(o.C.X - d.W / 2f, d.H / 2f - o.C.Y, 0); o.C.Z = Depth(L, o); S.Objects.Add(o);
-            }
-            foreach (var L in known.Keys.Where(l => !d.Layers.Contains(l)).ToList()) known.Remove(L);
+            stale = false; S.Objects.Clear();
+            foreach (var L in d.Layers) if (DocScene.Shown(L)) { var o = FromLayer(L); o.C = new Vector3(o.C.X - d.W / 2f, d.H / 2f - o.C.Y, DocScene.Depth(L)); S.Objects.Add(o); }
         }
-        if (ghost != null && !S.Objects.Contains(ghost) && ghostOn) { StopSharp(); S.Objects.Add(ghost); S.Changed(); }
-        var a = d.Active; chosen = Painting ? -1 : S.Objects.FindIndex(o => o == ghost ? false : o.L == a && a != dismissed);
+        chosen = Painting ? -1 : S.Objects.FindIndex(o => o.L != null && o.L == d.Active);
         if (flatsStale) BuildFlats(); else if (!flatDirty.IsEmpty) UpdateFlats(flatDirty);
         flatDirty = SKRect.Empty;
     }
-
-    /// <summary>Depth of an object that never got one: it touches the canvas, or stands in front of the objects drawn below it.</summary>
-    float Depth(Layer L, SceneObj o)
-    {
-        if (!float.IsNaN(L.Obj3D.Z)) return L.Obj3D.Z;
-        if (depths.TryGetValue(L, out var z)) return z;
-        return depths[L] = InFront(o, S.Objects);
-    }
-    /// <summary>Depth at which a layer's object just touches the canvas.</summary>
-    internal static float TouchDepth(Layer L) => -FromLayer(L).Reach(Vector3.UnitZ).lo;
-    static float InFront(SceneObj o, List<SceneObj> below)
-    {
-        float lo = o.Reach(Vector3.UnitZ).lo, z = -lo;
-        foreach (var q in below) { float dx = q.C.X - o.C.X, dy = q.C.Y - o.C.Y; if (MathF.Sqrt(dx * dx + dy * dy) < (q.S + o.S) * 0.8f) z = MathF.Max(z, q.C.Z + q.Reach(Vector3.UnitZ).hi - lo); }
-        return z;
-    }
+    bool dark; SKColor paper;
 
     // ---------------------------------------------------------------- the flat pictures
 
@@ -207,14 +172,14 @@ public sealed class View3D
 
     void BuildFlats()
     {
-        StopSharp(); FreeFlats(); flatsStale = false; frame++; var d = V.Doc; texScale = Math.Min(1, 2560f / Math.Max(d.W, d.H));
+        FreeFlats(); flatsStale = false; var d = V.Doc; texScale = Math.Min(1, 2560f / Math.Max(d.W, d.H));
         int w = Math.Max(1, (int)MathF.Round(d.W * texScale)), h = Math.Max(1, (int)MathF.Round(d.H * texScale));
         SceneFlat New(float z, float a, Layer L)
         {
             var l = new List<SKBitmap> { Pix.New(w, h) }; while (Math.Min(l[^1].Width, l[^1].Height) > 4) l.Add(Pix.New((l[^1].Width + 1) / 2, (l[^1].Height + 1) / 2));
             var f = new SceneFlat { Mips = l.ToArray(), Z = z, Alpha = a }; S.Flats.Add(f); flatLayers.Add(L); return f;
         }
-        New(0, 1, null); // the canvas: paper and, unless spread out, all flat layers
+        New(0, 1, null).Opaque = !d.Transparent && d.Paper.Alpha == 255; // the canvas: paper and, unless spread out, all flat layers
         if (Gap > 0.01f) { int i = 0; foreach (var L in d.Layers) if (Flat(L) && L.Visible && !L.IsBackground) New(++i * Gap * S.Size * 0.12f, L.Opacity, L); }
         UpdateFlats(new SKRect(0, 0, d.W, d.H));
     }
@@ -222,7 +187,7 @@ public sealed class View3D
     void UpdateFlats(SKRect r)
     {
         var d = V.Doc; r.Intersect(new SKRect(0, 0, d.W, d.H)); if (r.IsEmpty || S.Flats.Count == 0) return;
-        StopSharp(); frame++; var m = SKMatrix.CreateScale(S.Flats[0].Mips[0].Width / (float)d.W, S.Flats[0].Mips[0].Height / (float)d.H);
+        S.CanvasChanged(); var m = SKMatrix.CreateScale(S.Flats[0].Mips[0].Width / (float)d.W, S.Flats[0].Mips[0].Height / (float)d.H);
         var tr = SKRectI.Inflate(Pix.Out(m.MapRect(r)), 2, 2); using var p = new SKPaint();
         for (int i = 0; i < S.Flats.Count; i++)
         {
@@ -238,64 +203,23 @@ public sealed class View3D
 
     // ---------------------------------------------------------------- drawing
 
-    int frame, fastFrame = -1, sharpFrame = -1; SKBitmap fast, sharp; float quality = 1; Task job; CancellationTokenSource stop;
-    readonly DispatcherTimer idle = new() { Interval = TimeSpan.FromMilliseconds(140) };
-    /// <summary>For measuring: duration of the last quick picture, its share of the full resolution, and duration of the last sharp one.</summary>
-    public double LastMs, LastSharpMs; public float LastQuality => quality;
-    /// <summary>The picture on the screen is the sharp one.</summary>
-    internal bool IsSharp => !Animating && sharp != null && sharpFrame == frame;
-    SceneCam drawn; int drawnW, drawnH;
-
-    void StopSharp()
-    {
-        idle.Stop(); if (job == null) return;
-        stop.Cancel(); try { job.Wait(); } catch { } job = null;
-    }
-
-    static bool Same(in SceneCam a, in SceneCam b) => a.Eye == b.Eye && a.Fwd == b.Fwd && a.Up == b.Up && a.F == b.F && a.Cx == b.Cx && a.Cy == b.Cy;
+    SKBitmap screen;
+    /// <summary>For measuring: how long the last picture took.</summary>
+    public double LastMs;
 
     public unsafe void Draw(SKCanvas c, int pw, int ph)
     {
-        if (V.Doc == null) return;
-        Sync(); var cam = Cam(pw, ph); float e = Ease(t);
-        if (!Same(cam, drawn) || pw != drawnW || ph != drawnH) { frame++; drawn = cam; drawnW = pw; drawnH = ph; }
-        if (sharp != null && sharpFrame == frame) c.DrawBitmap(sharp, 0, 0);
-        else
-        {
-            if (fastFrame != frame || fast == null)
-            {
-                StopSharp(); int w = Math.Max(2, (int)(pw * quality)), h = Math.Max(2, (int)(ph * quality)); if (fast == null || fast.Width != w || fast.Height != h) { fast?.Dispose(); fast = Pix.New(w, h); }
-                var tm = Stopwatch.StartNew(); S.Render((byte*)fast.GetPixels(), fast.RowBytes, w, h, cam.Scaled(w / (float)pw), 1, 1024); LastMs = tm.Elapsed.TotalMilliseconds;
-                // keep it fluent on slower computers: fewer pixels while something moves
-                quality = Math.Clamp(quality * MathF.Sqrt(Math.Clamp(15f / (float)Math.Max(1, LastMs), 0.5f, 1.25f)), 0.4f, 1); if (quality > 0.93f) quality = 1;
-                fastFrame = frame; if (!Animating && t == 1) { idle.Stop(); idle.Start(); }
-            }
-            using var p = new SKPaint { FilterQuality = SKFilterQuality.Low }; c.DrawBitmap(fast, new SKRect(0, 0, pw, ph), p);
-        }
+        if (V.Doc == null) return; Sync(); var cam = Cam(pw, ph); float e = Ease(t); if (screen == null || screen.Width != pw || screen.Height != ph) { screen?.Dispose(); screen = Pix.New(pw, ph); }
+        var tm = Stopwatch.StartNew(); S.Render((byte*)screen.GetPixels(), screen.RowBytes, pw, ph, cam); screen.NotifyPixelsChanged(); LastMs = tm.Elapsed.TotalMilliseconds; c.DrawBitmap(screen, 0, 0);
         if (e < 0.35f) { using var over = new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * (1 - e / 0.35f))) }; c.SaveLayer(over); V.DrawScene(c); c.Restore(); }
         if (On && t > 0.6f) DrawTools(c);
         V.Overlay?.InvalidateVisual(); // frame and buttons lie on top
     }
 
-    unsafe void StartSharp()
-    {
-        if (!Visible || !On || Animating || V.PixelWidth < 2 || job != null) return;
-        int w = V.PixelWidth, h = V.PixelHeight, fr = frame; var cam = drawn; stop = new CancellationTokenSource(); var tk = stop.Token;
-        if (sharp == null || sharp.Width != w || sharp.Height != h) { sharp?.Dispose(); sharp = Pix.New(w, h); }
-        var b = sharp; sharpFrame = -1; int ss = (long)w * h < 3_200_000 ? 3 : 2; var ui = Dispatcher.CurrentDispatcher;
-        job = Task.Run(() =>
-        {
-            var tm = Stopwatch.StartNew(); bool ok = S.Render((byte*)b.GetPixels(), b.RowBytes, w, h, cam, ss, 3072, tk);
-            if (ok) ui.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (tk.IsCancellationRequested || sharp != b) return; LastSharpMs = tm.Elapsed.TotalMilliseconds; job = null; sharpFrame = fr; V.InvalidateAll(); }));
-        });
-    }
-
-    /// <summary>The scene as a picture for saving, without handles.</summary>
+    /// <summary>The view as a picture for saving, without handles.</summary>
     public unsafe SKBitmap Picture(int longSide = 2560)
     {
-        Sync(); StopSharp(); int pw = V.PixelWidth, ph = V.PixelHeight; float k = Math.Max(1, longSide / (float)Math.Max(pw, ph)); int w = (int)(pw * k), h = (int)(ph * k);
-        bool g = ghost != null && S.Objects.Remove(ghost); if (g) S.Changed();
-        var b = Pix.New(w, h); S.Render((byte*)b.GetPixels(), b.RowBytes, w, h, Cam(pw, ph).Scaled(k), 3, 4096); frame++; return b;
+        Sync(); int pw = V.PixelWidth, ph = V.PixelHeight; float k = Math.Max(1, longSide / (float)Math.Max(pw, ph)); int w = (int)(pw * k), h = (int)(ph * k); var b = Pix.New(w, h); S.Render((byte*)b.GetPixels(), b.RowBytes, w, h, Cam(pw, ph).Scaled(k)); b.NotifyPixelsChanged(); return b;
     }
 
     // ---------------------------------------------------------------- handles
@@ -303,7 +227,7 @@ public sealed class View3D
     enum Drag { None, Orbit, Pan, Plane, Roll, Tilt, Spin, Depth, Size, Widen, Place, PaintObj, PaintCanvas }
     Drag drag, hover; int hoverPart = -1, part = -1; static readonly SKColor[] Axis = { SKColor.Parse("#F0475F"), SKColor.Parse("#35B26B"), SKColor.Parse("#3B82F6") };
     static readonly Vector3[] Ax = { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ };
-    SKPoint mouse; Layer dismissed; string pill;
+    SKPoint mouse; string pill;
 
     bool Painting => V.Tool is BrushTool or FillTool or PickTool;
     int chosen = -1, near = -1; // the object with the frame, the one under the pointer
@@ -348,7 +272,7 @@ public sealed class View3D
         if (pill != null && drag is Drag.Plane or Drag.Place) OverlayView.Pill(dc, V, pill, new Point(mouse.X / V.Dpi + 20, mouse.Y / V.Dpi + 34));
     }
 
-    // turning works in the directions as they are seen: x to the right, y up, z towards the viewer (level with the floor)
+    // turning works in the directions as they are seen: x to the right, y up, z towards the viewer (level with the canvas)
     M3 camBasis = M3.RotY(0); float turned;
     /// <summary>The axis of the button that is held: in the world, and in the viewer's directions.</summary>
     (Vector3 world, Vector3 view) TurnAxis() { var a = drag == Drag.Spin ? Vector3.UnitY : drag == Drag.Tilt ? Vector3.UnitX : Vector3.UnitZ; return (camBasis.Apply(a), a); }
@@ -374,36 +298,28 @@ public sealed class View3D
     /// <summary>The brush as a ring lying on the surface under the pointer.</summary>
     void BrushRing(SKCanvas c, in SceneCam cam, float r, float k)
     {
-        var h = S.Pick(cam, mouse.X, mouse.Y); if (h.Floor || h.Depth == float.MaxValue) return;
+        var h = S.Pick(cam, mouse.X, mouse.Y); if (h.Depth == float.MaxValue) return;
         var n = Vector3.Normalize(h.Obj >= 0 ? S.Objects[h.Obj].R.Apply(h.N) : h.N); var u = Vector3.Normalize(Vector3.Cross(MathF.Abs(n.Y) > 0.9f ? Vector3.UnitX : Vector3.UnitY, n)); var v = Vector3.Cross(n, u);
         using var path = new SKPath(); for (int i = 0; i < 64; i++) { float a = i * MathF.PI / 32; var p = cam.Project(h.P + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r).p; if (i == 0) path.MoveTo(p); else path.LineTo(p); }
         path.Close(); using var s = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, Color = SKColors.White.WithAlpha(190), StrokeWidth = 3 * k }; c.DrawPath(path, s); s.Color = new SKColor(20, 22, 28, 220); s.StrokeWidth = 1.1f * k; c.DrawPath(path, s);
     }
 
-    // ---------------------------------------------------------------- placing shapes
+    // ---------------------------------------------------------------- making objects
 
-    string armed; SceneObj ghost; bool ghostOn;
-    /// <summary>The shape that the next click puts into the scene (null: none).</summary>
+    string armed;
+    /// <summary>The shape that the next drag beside the objects makes (null: such a drag turns the view).</summary>
     public string Armed => armed;
-    public void Arm(string kind)
-    {
-        if (ghost != null && S.Objects.Remove(ghost)) { StopSharp(); S.Changed(); frame++; }
-        armed = kind; ghost = null; ghostOn = false; if (kind == null) { V.UpdateCursor(); return; }
-        ghost = new SceneObj { Kind = kind, Color = Win.Color.WithAlpha(255), Gloss = Win.TObj.Gloss, S = S.Size * 0.12f, R = M3.Euler(Obj3DRender.DefaultPose(kind).yaw, 0, 0) };
-        V.UpdateCursor(); V.InvalidateAll();
-    }
+    public void Arm(string kind) { armed = kind; V.UpdateCursor(); V.InvalidateAll(); }
 
-    /// <summary>Stands the object on whatever is under the pointer: the floor, the canvas or another object.</summary>
-    bool PutUnder(SceneObj o, SKPoint m)
+    /// <summary>A new object between the pressed point and the pointer, lying on the canvas; seen from the side, on a plane that faces the viewer.</summary>
+    void Grow(SKPoint m)
     {
-        var h = S.Pick(Cam(), m.X, m.Y, S.Objects.IndexOf(o)); if (h.Depth == float.MaxValue) return false;
-        var n = h.Obj >= 0 ? Vector3.Normalize(S.Objects[h.Obj].R.Apply(h.N)) : h.N; if (h.Obj >= 0 && n.Y > 0.6f) n = Vector3.UnitY;
-        o.C = h.P - n * o.Reach(n).lo; o.C.Y = MathF.Max(o.C.Y, S.Floor - o.Reach(Vector3.UnitY).lo); return true;
+        var a = OnPlane(down, planeP, planeN); var b = OnPlane(m, planeP, planeN); if (a is not Vector3 p || b is not Vector3 q) return; float s = MathF.Min(Vector3.Distance(p, q), S.Size * 2); obj.S = MathF.Max(2, s * 0.5f); obj.C = (p + q) / 2; if (planeN == Vector3.UnitZ) obj.C.Z = planeP.Z + obj.S;
     }
 
     // ---------------------------------------------------------------- mouse
 
-    SKPoint down; bool pressed, moved, wasChosen; float yaw0, pitch0; Vector3 look0; SceneObj obj, obj0; Vector3 grab, planeN; float ang0; SKRect box0; bool stood; SceneCam cam0; Stroke st; Obj3DRender.SurfaceStroke surf; Layer surfL; MouseButton button;
+    SKPoint down; bool pressed, moved; float yaw0, pitch0; Vector3 look0; SceneObj obj, obj0; Vector3 grab, planeN; float ang0; SKRect box0; SceneCam cam0; Stroke st; Obj3DRender.SurfaceStroke surf; Layer surfL; MouseButton button;
 
     public Cursor Cursor => drag == Drag.Pan ? Cursors.SizeAll : armed != null ? Cursors.Cross : V.Tool is BrushTool or FillTool or PickTool ? Cursors.Cross : hover == Drag.Plane ? Cursors.SizeAll : hoverPart >= 0 && Chosen is SceneObj co && Frame(co) is HandleFrame hf ? hf.CursorFor(hoverPart) : Cursors.Arrow;
 
@@ -414,23 +330,19 @@ public sealed class View3D
         pressed = true; moved = false; down = mouse = dev; button = btn; yaw0 = Yaw; pitch0 = Pitch; look0 = look; yawTo = float.NaN; pill = null; Sync();
         if (btn == MouseButton.Middle) { drag = shift ? Drag.Pan : Drag.Orbit; return; }
         if (btn != MouseButton.Left || V.SpaceDown) { drag = Drag.Pan; V.UpdateCursor(); return; }
-        if (armed != null)
-        {
-            if (!ghostOn || !PutUnder(ghost, dev)) { drag = Drag.Orbit; return; }
-            drag = Drag.Place; obj = ghost; obj0 = ghost.Clone(); return;
-        }
         var h = S.Pick(Cam(), dev.X, dev.Y);
         if (Painting) { PaintDown(h); return; }
-        wasChosen = Chosen != null; var (g, gp) = HandleAt(dev); part = gp; if (g == Drag.None && h.Obj >= 0) g = Drag.Plane;
-        if (g == Drag.None) { drag = Drag.Orbit; return; }
-        if (g == Drag.Plane) { dismissed = null; var L = S.Objects[h.Obj].L; if (doc.Active != L) { DocOps.SetActive(doc, L); Picked?.Invoke(); } chosen = h.Obj; Changed?.Invoke(); }
+        var (g, gp) = HandleAt(dev); part = gp; if (g == Drag.None && h.Obj >= 0) g = Drag.Plane;
+        if (g == Drag.None) { drag = armed != null ? Drag.Place : Drag.Orbit; return; } // (nothing is made before the pointer moves)
+        if (g == Drag.Plane) { var L = S.Objects[h.Obj].L; if (doc.Active != L) { DocOps.SetActive(doc, L); Picked?.Invoke(); } chosen = h.Obj; Changed?.Invoke(); }
         obj = Chosen; if (obj == null) { drag = Drag.Orbit; return; }
-        obj0 = obj.Clone(); drag = g; cam0 = Cam(); turned = 0; box0 = BoxOf(obj, cam0); camBasis = M3.RotY(Yaw); stood = Stands(obj); ang0 = PointerAngle(dev);
+        obj0 = obj.Clone(); drag = g; cam0 = Cam(); turned = 0; box0 = BoxOf(obj, cam0); camBasis = M3.RotY(Yaw); ang0 = PointerAngle(dev);
+        if (armed != null) armed = null;
         switch (g)
         {
             case Drag.Plane:
-                // seen from above things slide over the floor, seen from the side they move up and down too (Shift: the other way round)
-                planeN = Pitch > 38 != shift ? Vector3.UnitY : Vector3.Normalize(new Vector3(MathF.Sin(Yaw * MathF.PI / 180), 0, MathF.Cos(Yaw * MathF.PI / 180))); grab = OnPlane(dev, h.Obj >= 0 ? h.P : obj.C, planeN) ?? obj.C; planeP = grab; break;
+                // the object slides along the canvas; seen from the side or from above, in the plane that faces the viewer
+                planeN = Facing(); grab = OnPlane(dev, h.Obj >= 0 ? h.P : obj.C, planeN) ?? obj.C; planeP = grab; break;
         }
         V.InvalidateAll();
     }
@@ -438,9 +350,8 @@ public sealed class View3D
 
     /// <summary>Angle of the pointer around the middle of the frame (degrees, clockwise on the screen).</summary>
     float PointerAngle(SKPoint m) => MathF.Atan2(m.Y - box0.MidY, m.X - box0.MidX) * 180 / MathF.PI;
-    bool Stands(SceneObj o) => MathF.Abs(o.C.Y + o.Reach(Vector3.UnitY).lo - S.Floor) < S.Size * 0.004f;
-    /// <summary>What stood on the floor before the drag stays on it, whatever its new shape or pose.</summary>
-    void KeepFoot() { if (stood) obj.C.Y = S.Floor - obj.Reach(Vector3.UnitY).lo; }
+    /// <summary>The canvas' plane while it is seen from the front (or the back), otherwise the plane that faces the viewer.</summary>
+    Vector3 Facing() { var f = Cam().Fwd; return MathF.Abs(f.Z) > 0.5f ? Vector3.UnitZ : -f; }
 
     public void MouseMove(SKPoint dev, bool held)
     {
@@ -449,34 +360,34 @@ public sealed class View3D
         if (!pressed)
         {
             Sync();
-            if (armed != null) { bool was = ghostOn; ghostOn = PutUnder(ghost, dev); if (ghostOn || was) { StopSharp(); if (!ghostOn) S.Objects.Remove(ghost); S.Changed(); frame++; V.InvalidateAll(); } return; }
             var (g, gp) = Painting ? (Drag.None, -1) : HandleAt(dev); int over = g == Drag.None && !Painting ? S.Pick(Cam(), dev.X, dev.Y).Obj : -1; if (over >= 0) g = Drag.Plane; if (over != near) { near = over; V.Overlay?.InvalidateVisual(); }
             if (g != hover || gp != hoverPart) { hover = g; hoverPart = gp; V.UpdateCursor(); V.InvalidateAll(); } else if (V.Tool is BrushTool) V.InvalidateAll();
             return;
         }
         if (!held) { MouseUp(dev, button); return; }
         float k = (float)V.Dpi, dx = (dev.X - down.X) / k, dy = (dev.Y - down.Y) / k;
-        if (!moved && Math.Abs(dx) + Math.Abs(dy) < 3 && drag is not (Drag.PaintCanvas or Drag.PaintObj)) return;
-        moved = true; if (obj != null && drag != Drag.PaintObj) { StopSharp(); S.Changed(); frame++; }
-        bool snap = Win?.Settings.Magnet != false && !Down(ModifierKeys.Alt); var cam = Cam(); float close = obj == null ? 0 : 9 * k * cam.Project(obj.C).z / cam.F;
+        if (!moved && Math.Sqrt(dx * dx + dy * dy) < (drag is Drag.Orbit or Drag.Plane or Drag.Place or Drag.Pan ? Obj3DTool.DragDistance : 1.5) && drag is not (Drag.PaintCanvas or Drag.PaintObj)) return;
+        if (!moved && drag == Drag.Place) { planeN = Facing(); planeP = planeN == Vector3.UnitZ ? Vector3.Zero : look; var (y0, _, r0) = Obj3DRender.DefaultPose(armed); obj = new SceneObj { Kind = armed, Color = Win.Color.WithAlpha(255), Gloss = Win.TObj.Gloss, R = M3.Euler(y0, Obj3DRender.DefaultPose(armed).pitch, r0), L = new Layer() }; S.Objects.Add(obj); }
+        moved = true;
+        bool snap = Win?.Settings.Magnet != false && !Down(ModifierKeys.Alt); var cam = Cam();
         switch (drag)
         {
             case Drag.Orbit: Yaw = yaw0 - dx * 0.35f; Pitch = Math.Clamp(pitch0 + dy * 0.3f, -3, 89); break;
             case Drag.Pan: { var c0 = Cam(); float w = (c0.Eye - look).Length() / c0.F * k; look = look0 - c0.Right * (dx * w) + c0.Up * (dy * w); float m = S.Size * 3; look = Vector3.Clamp(look, new Vector3(-m), new Vector3(m)); break; }
-            case Drag.Plane: if (OnPlane(dev, planeP, planeN) is Vector3 p) { var v = p - grab; float max = S.Size * 4; if (v.Length() < max) obj.C = obj0.C + v; if (snap) Settle(close); } pill = Where(obj); break;
+            case Drag.Plane: if (OnPlane(dev, planeP, planeN) is Vector3 p) { var v = p - grab; float max = S.Size * 4; if (v.Length() < max) obj.C = obj0.C + v; } pill = Where(obj); break;
             case Drag.Roll or Drag.Tilt or Drag.Spin:
             {
                 float a = drag == Drag.Spin ? dx * Obj3DTool.TurnSpeed : drag == Drag.Tilt ? dy * Obj3DTool.TurnSpeed : -(PointerAngle(dev) - ang0); while (drag == Drag.Roll && a > 180) a -= 360; while (drag == Drag.Roll && a < -180) a += 360;
-                turned = HandleFrame.Snap(a, Down(ModifierKeys.Shift), snap); obj.R = (M3.Axis(TurnAxis().world, turned) * obj0.R).Orthonormal(); obj.C = obj0.C; KeepFoot(); pill = $"{MathF.Round(drag == Drag.Roll ? -turned : turned)}°"; break;
+                turned = HandleFrame.Snap(a, Down(ModifierKeys.Shift), snap); obj.R = Kept((M3.Axis(TurnAxis().world, turned) * obj0.R).Orthonormal()); pill = $"{MathF.Round(drag == Drag.Roll ? -turned : turned)}°"; break;
             }
             case Drag.Depth:
             {
                 // follows the pointer along the depth direction as it is seen; down is always nearer
                 float px = cam.F / cam.Project(obj0.C).z; var z1 = new SKPoint(Vector3.Dot(Vector3.UnitZ, cam.Right), -Vector3.Dot(Vector3.UnitZ, cam.Up)); float seen = z1.Length; var dir = new SKPoint(z1.X, z1.Y + 0.5f); float dl = MathF.Max(dir.Length, 0.2f);
-                float s = (dx * dir.X + dy * dir.Y) / dl * k / px / Math.Clamp(seen, 0.45f, 1); obj.C = obj0.C + Vector3.UnitZ * Math.Clamp(s, -S.Size * 4, S.Size * 4); if (snap) Settle(close * 0.6f); pill = Where(obj); break;
+                float s = (dx * dir.X + dy * dir.Y) / dl * k / px / Math.Clamp(seen, 0.45f, 1); obj.C = obj0.C + Vector3.UnitZ * Math.Clamp(s, -S.Size * 4, S.Size * 4); pill = Where(obj); break;
             }
             case Drag.Size or Drag.Widen: { Reshape(dev); pill = $"{MathF.Round(obj.S / Obj3DRender.Span(obj.Kind, obj.St) / (obj0.S / Obj3DRender.Span(obj0.Kind, obj0.St)) * 100)}%"; if (drag == Drag.Widen) { var b = BoxOf(obj, cam0); pill = $"{MathF.Round((part is 3 or 7 ? b.Width / box0.Width : b.Height / box0.Height) * 100)}%"; } break; }
-            case Drag.Place: { float s = MathF.Sqrt(dx * dx + dy * dy) * k * cam.Project(obj0.C).z / cam.F; obj.S = Math.Clamp(s, S.Size * 0.02f, S.Size * 1.2f); PutUnder(obj, down); break; }
+            case Drag.Place: Grow(dev); break;
             case Drag.PaintCanvas or Drag.PaintObj: PaintMove(dev); break;
         }
         V.InvalidateAll();
@@ -500,17 +411,11 @@ public sealed class View3D
         }
         for (int n = 0; n < 2; n++)
         {
-            var b = BoxOf(obj, cam0); if (b.IsEmpty) break; var a = Handles.At(b, op); float w = cam0.Project(obj.C).z / cam0.F; obj.C += cam0.Right * ((an.X - a.X) * w) - cam0.Up * ((an.Y - a.Y) * w); KeepFoot();
+            var b = BoxOf(obj, cam0); if (b.IsEmpty) break; var a = Handles.At(b, op); float w = cam0.Project(obj.C).z / cam0.F; obj.C += cam0.Right * ((an.X - a.X) * w) - cam0.Up * ((an.Y - a.Y) * w);
         }
     }
 
-    /// <summary>Magnet: rests on the floor or against the canvas when it is close.</summary>
-    void Settle(float near)
-    {
-        float y = S.Floor - obj.Reach(Vector3.UnitY).lo; if (MathF.Abs(obj.C.Y - y) < near && drag != Drag.Depth) obj.C.Y = y;
-        float z = -obj.Reach(Vector3.UnitZ).lo; if (MathF.Abs(obj.C.Z - z) < near ) obj.C.Z = z;
-    }
-    string Where(SceneObj o) => Loc.F("view.depth_pill", MathF.Round(o.C.Z + o.Reach(Vector3.UnitZ).lo), MathF.Round(o.C.Y + o.Reach(Vector3.UnitY).lo - S.Floor));
+    string Where(SceneObj o) => Loc.F("frame.depth_pill", MathF.Round(o.C.Z));
 
     public void MouseUp(SKPoint dev, MouseButton btn)
     {
@@ -518,8 +423,8 @@ public sealed class View3D
         pressed = false; mouse = dev; pill = null; var d = drag; drag = Drag.None; var o = obj; obj = null;
         switch (d)
         {
-            case Drag.Orbit when !moved && btn == MouseButton.Left && !Painting && wasChosen: dismissed = doc.Active; stale = true; Changed?.Invoke(); break;
-            case Drag.Place: AddToDoc(o); break;
+            case Drag.Orbit or Drag.Place when !moved && btn == MouseButton.Left && !Painting: LetGo(); break; // a click beside the objects
+            case Drag.Place when o != null: AddToDoc(o); break;
             case Drag.PaintCanvas or Drag.PaintObj: PaintEnd(); break;
             case >= Drag.Plane and <= Drag.Widen when moved && o != null: Commit(o, d is Drag.Roll or Drag.Tilt or Drag.Spin ? Loc.T("otool.rotate") : d is Drag.Size or Drag.Widen ? Loc.T("xform.resize") : d == Drag.Depth ? Loc.T("frame.depth") : Loc.T("view.move_3d"), true); break;
         }
@@ -532,14 +437,14 @@ public sealed class View3D
         if (!pressed) return false;
         var d = drag; pressed = false; drag = Drag.None; pill = null; obj = null;
         if (d is Drag.PaintCanvas or Drag.PaintObj) PaintEnd(); else if (d == Drag.Orbit) { Yaw = yaw0; Pitch = pitch0; } else if (d == Drag.Pan) look = look0; else stale = true;
-        if (d == Drag.Place) Arm(null); V.UpdateCursor(); V.InvalidateAll(); return true;
+        V.UpdateCursor(); V.InvalidateAll(); return true;
     }
     /// <summary>Esc: first ends a drag, then puts the shape away, then lets go of the object. False if there was nothing to do.</summary>
     public bool Escape()
     {
         if (Cancel()) return true;
         if (armed != null) { Arm(null); Changed?.Invoke(); return true; }
-        if (ChosenLayer != null && !Painting) { dismissed = doc.Active; frame++; V.InvalidateAll(); Changed?.Invoke(); return true; }
+        if (ChosenLayer != null && !Painting) { LetGo(); return true; }
         return false;
     }
 
@@ -559,57 +464,26 @@ public sealed class View3D
     void Commit(SceneObj o, string name, bool depthMoved)
     {
         var L = o.L; if (L?.Obj3D == null || !doc.Layers.Contains(L)) { stale = true; return; }
-        var before = doc.Capture(); var info = L.Obj3D; var (painted, axf) = Obj3DTool.Adopt(L, ref info); if (painted) Win?.Toast(Obj3DTool.PaintedMsg);
-        var (A, _) = Axes(axf ?? L.Xf); var (yaw, pitch, roll) = (new M3(A.A, A.D, A.G, A.B, A.E, A.H, A.C, A.F, A.I) * o.R).Orthonormal().ToEuler();
-        int n = PicSide(o.S); info = info with { Yaw = yaw, Pitch = pitch, Roll = roll, Size = n, Z = o.C.Z, St = o.St, Paint = o.Paint, Color = o.Color, Gloss = o.Gloss };
-        float s = o.S / (UnitPx * n); L.Bmp = Obj3DTool.Mine(Obj3DRender.Render(info)); L.Obj3D = info;
-        L.Xf = DocOps.Mul(new SKMatrix(A.A * s, -A.B * s, o.C.X + doc.W / 2f, -A.D * s, A.E * s, doc.H / 2f - o.C.Y, 0, 0, 1), DocOps.T(-n / 2f, -n / 2f)); L.TouchAll();
-        KeepDepths(); if (depthMoved) Reorder(doc); stale = true; DocOps.Commit(doc, name, before);
+        var before = doc.Capture(); var (A, _) = Axes(L.Xf); var (yaw, pitch, roll) = (T(A) * o.R).Orthonormal().ToEuler(); float n = L.Obj3D.Size, s = o.S / (DocScene.UnitPx * n);
+        L.Obj3D = L.Obj3D with { Yaw = yaw, Pitch = pitch, Roll = roll, Z = o.C.Z, St = o.St, Paint = o.Paint, Color = o.Color, Gloss = o.Gloss };
+        L.Xf = DocOps.Mul(new SKMatrix(A.A * s, -A.B * s, o.C.X + doc.W / 2f, -A.D * s, A.E * s, doc.H / 2f - o.C.Y, 0, 0, 1), DocOps.T(-n / 2f, -n / 2f)); DocScene.Refresh(L); stale = true; DocOps.Commit(doc, name, before);
     }
-    static int PicSide(float s) => (int)Math.Clamp(MathF.Round(s / UnitPx), 16, Obj3DTool.MaxRender);
+    static M3 T(M3 a) => new(a.A, a.D, a.G, a.B, a.E, a.H, a.C, a.F, a.I);
+    /// <summary>The pose exactly as the project keeps it, already while turning: nothing moves when the button is let go.</summary>
+    M3 Kept(M3 r) { var (A, _) = Axes(obj.L.Xf); var (y, p, q) = (T(A) * r).Orthonormal().ToEuler(); return A * M3.Euler(y, p, q); }
 
-    /// <summary>From now on every object has a depth of its own (so moving one never shifts another).</summary>
-    void KeepDepths() { foreach (var q in S.Objects) if (q.L?.Obj3D != null && float.IsNaN(q.L.Obj3D.Z)) q.L.Obj3D = q.L.Obj3D with { Z = q.C.Z }; }
+    void LetGo() { if (doc.Active?.Obj3D != null && Doc.PlainTarget(doc) is Layer p) DocOps.SetActive(doc, p); chosen = -1; stale = true; V.InvalidateAll(); Changed?.Invoke(); }
 
-    /// <summary>Flat view: gives every object a depth of its own before one of them is moved in depth. before: the document as it was.</summary>
-    internal static void GiveDepths(Doc d, out DocState before)
-    {
-        before = d.Capture(); var done = new List<SceneObj>();
-        foreach (var L in d.Layers)
-        {
-            if (L.Obj3D == null) continue; var o = FromLayer(L);
-            if (float.IsNaN(L.Obj3D.Z)) { o.C.Z = InFront(o, done); L.Obj3D = L.Obj3D with { Z = o.C.Z }; }
-            done.Add(o);
-        }
-    }
-
-    /// <summary>The flat view shows nearer objects on top: the object layers are put in order of depth; what stands behind the canvas goes to the bottom.</summary>
-    internal static void Reorder(Doc doc)
-    {
-        var L = doc.Layers; var objs = L.Where(l => l.Obj3D != null && !float.IsNaN(l.Obj3D.Z)).OrderBy(l => l.Obj3D.Z).ToList(); var back = objs.Where(l => l.Obj3D.Z < 0).ToList(); var front = objs.Where(l => l.Obj3D.Z >= 0).ToList();
-        int firstFlat = L.FindIndex(l => l.Obj3D == null); var wasBack = front.Where(l => firstFlat >= 0 && L.IndexOf(l) < firstFlat && firstFlat > 0).ToHashSet();
-        foreach (var l in back) L.Remove(l); L.InsertRange(0, back); foreach (var l in wasBack) { L.Remove(l); L.Add(l); }
-        var slots = L.Select((l, i) => (l, i)).Where(q => front.Contains(q.l)).Select(q => q.i).ToList(); for (int i = 0; i < slots.Count; i++) L[slots[i]] = front[i];
-    }
-
-    /// <summary>A shape from the panel becomes an object layer.</summary>
+    /// <summary>A new object gets its layer.</summary>
     void AddToDoc(SceneObj o)
     {
-        var before = doc.Capture(); int n = PicSide(o.S); var (yaw, pitch, roll) = o.R.ToEuler(); var st = Win.Settings;
-        var info = new Obj3DInfo(o.Kind, o.Color, o.Gloss, yaw, pitch, roll, n, null, st.LightX, st.LightY) { Z = o.C.Z }; float s = o.S / (UnitPx * n);
-        var L = new Layer { Name = Obj3DRender.Name(o.Kind), Bmp = Obj3DTool.Mine(Obj3DRender.Render(info)), Obj3D = info, Xf = DocOps.Mul(DocOps.T(o.C.X + doc.W / 2f, doc.H / 2f - o.C.Y), DocOps.Mul(SKMatrix.CreateScale(s, s), DocOps.T(-n / 2f, -n / 2f))) };
-        S.Objects.Remove(o); Arm(null); doc.Layers.Add(L); doc.Active = L; dismissed = null; KeepDepths(); Reorder(doc); stale = true; DocOps.Commit(doc, Loc.T("otool.shape"), before); Changed?.Invoke();
+        var before = doc.Capture(); const int n = DocScene.Side; var (yaw, pitch, roll) = o.R.ToEuler(); var st = Win.Settings; float s = o.S / (DocScene.UnitPx * n);
+        var L = new Layer { Name = Obj3DRender.Name(o.Kind), Obj3D = new Obj3DInfo(o.Kind, o.Color, o.Gloss, yaw, pitch, roll, n, null, st.LightX, st.LightY) { Z = o.C.Z }, Xf = DocOps.Mul(DocOps.T(o.C.X + doc.W / 2f, doc.H / 2f - o.C.Y), DocOps.Mul(SKMatrix.CreateScale(s, s), DocOps.T(-n / 2f, -n / 2f))) };
+        DocScene.Refresh(L); S.Objects.Remove(o); armed = null; doc.Layers.Insert(DocScene.IndexForObject(doc), L); doc.Active = L; stale = true; DocOps.Commit(doc, Loc.T("otool.shape"), before); Changed?.Invoke();
     }
 
-    /// <summary>Puts the chosen object upright on the floor.</summary>
-    public void Stand()
-    {
-        Sync(); var o = Chosen; if (o == null) return; var (yaw, pitch, roll) = o.R.ToEuler(); o = o.Clone(); o.R = MathF.Abs(pitch) < 0.6f && MathF.Abs(roll) < 0.6f ? o.R : M3.Euler(yaw, 0, 0); o.C.Y = S.Floor - o.Reach(Vector3.UnitY).lo; Commit(o, Loc.T("view.stand"), false);
-    }
     /// <summary>A layer was picked in the list: its object gets the handles.</summary>
-    public void Choose() { dismissed = null; frame++; Sync(); V.InvalidateAll(); Changed?.Invoke(); }
-    /// <summary>Is something chosen that can be put on the floor?</summary>
-    public bool HasChosen => ChosenLayer != null;
+    public void Choose() { Sync(); V.InvalidateAll(); Changed?.Invoke(); }
 
     // ---------------------------------------------------------------- painting in the scene
 
@@ -626,7 +500,7 @@ public sealed class View3D
             var o = S.Objects[h.Obj];
             if (bt == null) { drag = Drag.Orbit; moved = false; DocOps.SetActive(doc, o.L); Obj3DTool.Restyle(doc, o.L, Win.Color, o.Gloss, merge: false); return; }
             if (bt.Kind == BrushKind.Blender) { Win.Toast(Loc.T("tool.blender_flat")); drag = Drag.Orbit; return; }
-            float sharpEdge = Obj3DPaint.Hardness(bt.Kind); drag = Drag.PaintObj; obj = o; surfL = o.L;
+            float sharpEdge = Obj3DPaint.Hardness(bt.Kind); drag = Drag.PaintObj; obj = o; surfL = o.L; painted = null;
             surf = new Obj3DRender.SurfaceStroke(o.Kind, o.St, o.Paint, Win.Color, bt.Opacity, sharpEdge, bt.Kind == BrushKind.Eraser, bt.Size / 2 / o.S); PaintMove(mouse); V.InvalidateAll(); return;
         }
         var L = Doc.PlainTarget(doc); if (L == null) { Win.Toast(Loc.T("tool.no_layer_draw")); drag = Drag.Orbit; return; }
@@ -635,15 +509,17 @@ public sealed class View3D
         if (bt == null) { drag = Drag.Orbit; DocOps.Fill(doc, q, Win.Color, Win.Settings.FillTol, Win.Settings.FillAll); return; }
         drag = Drag.PaintCanvas; st = Stroke.Begin(doc, bt.Kind, Win.Color, bt.Size, bt.Opacity); st.Add(q);
     }
-    float paintZ;
+    float paintZ; SKPoint? painted;
     SKPoint? CanvasPoint(SKPoint m) => OnPlane(m, new Vector3(0, 0, paintZ), Vector3.UnitZ) is Vector3 p ? new SKPoint(p.X + doc.W / 2f, doc.H / 2f - p.Y) : null;
 
     void PaintMove(SKPoint m)
     {
         if (st != null) { if (CanvasPoint(m) is SKPoint q && Math.Abs(q.X) < doc.W * 4f && Math.Abs(q.Y) < doc.H * 4f) st.Add(q); return; }
         if (surf == null || obj == null) return;
-        var h = S.Pick(Cam(), m.X, m.Y); int me = S.Objects.IndexOf(obj); if (h.Obj != me) { surf.Lift(); return; }
-        surf.Add(h.Local, h.N); if (surf.Tex != obj.Paint) { StopSharp(); obj.Paint = surf.Tex; S.Painted(obj); frame++; }
+        // every few pixels along the way, so that the paint follows the surface also when the hand is fast
+        var a = painted ?? m; painted = m; int n = Math.Clamp((int)MathF.Ceiling(SKPoint.Distance(a, m) / 6), 1, 300), me = S.Objects.IndexOf(obj); var cam = Cam();
+        for (int i = 1; i <= n; i++) { var h = S.Pick(cam, a.X + (m.X - a.X) * i / n, a.Y + (m.Y - a.Y) * i / n); if (h.Obj == me) surf.Add(h.Local, h.N); else surf.Lift(); }
+        surf.Apply(); obj.Paint = surf.Tex;
     }
 
     void PaintEnd()

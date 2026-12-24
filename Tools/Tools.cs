@@ -239,11 +239,14 @@ public sealed class SelectTool : Tool
     // pressed inside the selection: if dragged, the selected area is moved; if released without dragging, nothing changes
     bool pendingMove; SKPoint pendDoc; Point pendDip;
 
-    public override void Deactivate() { pendingMove = false; drag = false; }
+    public override void Deactivate() { if (W.TObj.Holding) W.TObj.Drop(); pendingMove = false; drag = false; }
 
     public override void Down(ToolInput p)
     {
         pendingMove = false;
+        // an object under the pointer (or a handle of the chosen one): it is taken, as in Paint 3D
+        bool onSel = !p.Shift && !p.Alt && (SelHit(p.Dip) >= 0 || (D.Sel != null && D.Sel.Contains(p.Doc.X, p.Doc.Y)));
+        if (!onSel && !p.Shift && !p.Alt && Shape != SelShape.Magic) { if (W.TObj.Grab(p)) { if (D.Sel != null) DocOps.Deselect(D); return; } W.TObj.LetGo(); }
         // handle on the selection frame: lift the selected area, resize / rotate
         int sh = !p.Shift && !p.Alt && W != null ? SelHit(p.Dip) : -1;
         if (sh == HandleFrame.Of(Side.Left)) { DocOps.Deselect(D); V.Overlay.InvalidateVisual(); return; }
@@ -281,6 +284,7 @@ public sealed class SelectTool : Tool
 
     public override void Move(ToolInput p)
     {
+        if (W.TObj.Holding) { if (p.Left) W.TObj.Drag(p); return; }
         if (pendingMove)
         {
             if (!p.Left) { pendingMove = false; return; }
@@ -294,6 +298,7 @@ public sealed class SelectTool : Tool
         }
         if (!drag)
         {
+            if (Shape != SelShape.Magic && SelHit(p.Dip) < 0 && W.TObj.Over(p) is Cursor oc) { hover = -1; if (oc != cur) { cur = oc; V.UpdateCursor(); } return; }
             int h = SelHit(p.Dip);
             if (h != hover) { hover = h; V.Overlay.InvalidateVisual(); }
             var nc = h >= HandleFrame.Button ? Cursors.Hand : h >= 0 ? Handles.CursorFor(V.DocToDip(new SKPoint(SelBox.MidX, SelBox.MidY)), SH(h))
@@ -315,6 +320,7 @@ public sealed class SelectTool : Tool
 
     public override void Up(ToolInput p)
     {
+        if (W.TObj.Holding) { W.TObj.Drop(); return; }
         if (pendingMove)
         {
             // click without dragging: the selection stays as is (with the magic wand the clicked spot is reselected)
@@ -349,6 +355,7 @@ public sealed class SelectTool : Tool
     {
         if (!drag)
         {
+            if (Shape != SelShape.Magic) W.TObj.ShowFrame(dc);
             if (!ShowHandles || SelBox.IsEmpty) return;
             Shown().Draw(dc, V.HoverIn ? hover : -1);
             return;
@@ -376,6 +383,7 @@ public sealed class SelectTool : Tool
     public override bool Key(Key k, ModifierKeys m)
     {
         if (k == System.Windows.Input.Key.Escape && D.Sel != null) { DocOps.Deselect(D); return true; }
-        return false;
+        if (k == System.Windows.Input.Key.Escape && (W.TObj.CancelDrag() || W.TObj.Chosen != null)) { W.TObj.LetGo(); return true; }
+        return D.Sel == null && W.TObj.Nudge(k, m);
     }
 }

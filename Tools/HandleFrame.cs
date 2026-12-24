@@ -84,6 +84,12 @@ public sealed class HandleFrame
         return -1;
     }
 
+    /// <summary>Is the point inside the frame?</summary>
+    public bool Contains(Point p)
+    {
+        int s = 0; for (int i = 0; i < 4; i++) { var a = c[i]; var b = c[(i + 1) % 4]; double z = (b.X - a.X) * (p.Y - a.Y) - (b.Y - a.Y) * (p.X - a.X); if (z == 0) continue; int q = z > 0 ? 1 : -1; if (s == 0) s = q; else if (s != q) return false; } return s != 0;
+    }
+
     public Cursor CursorFor(int hit) => hit >= Button ? Cursors.Hand : Handles.CursorFor(Center, Handle(hit));
 
     // ---------------- drawing ----------------

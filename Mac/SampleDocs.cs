@@ -35,7 +35,7 @@ static class SampleDocs
     }
 
     static Layer Vec(Doc d, VecInfo v) { var b = VecRender.Render(v, out var o); var l = DocOps.AddLayer(d, v.Kind, b, DocOps.T(o.X, o.Y)); l.Vec = v; return l; }
-    static Layer Solid(Doc d, Obj3DInfo o, float x, float y) { var l = DocOps.AddLayer(d, o.Kind, Obj3DRender.Render(o), DocOps.T(x, y)); l.Obj3D = o; return l; }
+    static Layer Solid(Doc d, Obj3DInfo o, float x, float y) { var l = DocOps.AddLayer(d, o.Kind, Obj3DRender.Render(o), DocOps.T(x, y)); l.Obj3D = o; d.Layers.Remove(l); d.Layers.Add(l); return l; }
 
     public static readonly (string name, Func<Doc> make)[] All =
     {
@@ -73,7 +73,7 @@ static class SampleDocs
         {
             var d = Doc.Blank(560, 300, SKColors.White); int i = 0;
             foreach (var k in Obj3DRender.Kinds) { var (yw, pt, rl) = Obj3DRender.DefaultPose(k); Solid(d, new Obj3DInfo(k, SKColor.FromHsv(i * 45, 55, 85), i % 2 == 1, yw, pt, rl, 140), 4 + i % 4 * 138, 4 + i / 4 * 146); i++; }
-            return d;
+            DocScene.AfterLoad(d); return d;
         }),
         ("collage", () =>
         {

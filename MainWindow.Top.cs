@@ -236,7 +236,7 @@ public partial class MainWindow
             Btn("flipv", Loc.T("main.flip_v"), () => DocOps.FlipLayer(Doc, false));
             Btn("rotcw", Loc.T("main.rotate90"), () => DocOps.RotateLayer(Doc, 90));
         }
-        else if (t == TMove && Doc?.Active != null && !Doc.Active.IsBackground)
+        else if (t == TMove && Doc?.Active != null && !Doc.Active.IsBackground && Doc.Active.Obj3D == null) // (an object has everything on its frame)
         {
             Btn("fliph", Loc.T("main.flip_h"), () => DocOps.FlipLayer(Doc, true));
             Btn("flipv", Loc.T("main.flip_v"), () => DocOps.FlipLayer(Doc, false));

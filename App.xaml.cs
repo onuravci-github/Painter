@@ -10,6 +10,10 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+#if LOCAL_TESTS
+        // on a desktop nobody sees the graphics card shows nothing: draw the window without it
+        if (Environment.GetEnvironmentVariable("PAINTER_FRAMES") != null) System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+#endif
         // installer: add / remove the Explorer right-click entries (no settings are created or migrated for this)
         if (e.Args.Contains("--unregister")) { ShellReg.Unregister(); Shutdown(); return; }
         // installer: close running copies gently (unsaved work goes to the recovery file)
@@ -70,6 +74,9 @@ public partial class App : Application
         if (test != null && Environment.GetEnvironmentVariable("PAINTER_OFFSCREEN") == "1") { w.Left = -6000; w.ShowActivated = false; w.ShowInTaskbar = false; }
 #endif
         MainWindow = w;
+#if LOCAL_TESTS
+        HiddenInput.Attach(w);
+#endif
         w.Show();
         if (open != null && File.Exists(open)) _ = w.OpenPath(open);
 #if LOCAL_TESTS

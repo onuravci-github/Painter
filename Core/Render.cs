@@ -55,6 +55,7 @@ public static class Render
         if (L.EditHidden) return;
         float op = opacity ?? L.Opacity;
         if (op <= 0) return;
+        if (L.Obj3D != null) { DocScene.Draw(c, new[] { L }, docToTarget, op, true); return; }
         int k = PickLevel(L, devPerDoc, maxDim);
         var b = Level(L, k);
         var m = SKMatrix.Concat(docToTarget, L.Xf);
@@ -70,6 +71,17 @@ public static class Render
         c.Restore();
     }
 
+    /// <summary>Draws all layers; 3D objects next to each other are drawn as one scene. clip: when given, pictures and drawings end there (the
+    /// canvas edge), the objects don't. view: see DocScene.Draw.</summary>
+    public static void DrawLayers(SKCanvas c, Doc d, SKMatrix docToTarget, float devPerDoc, bool pixelated, SKPaint p, SKRect? clip = null, SKRectI? view = null)
+    {
+        for (int i = 0; i < d.Layers.Count; i++)
+        {
+            if (d.Layers[i].Obj3D != null) { int j = i; while (j + 1 < d.Layers.Count && d.Layers[j + 1].Obj3D != null) j++; DocScene.Draw(c, d.Layers.GetRange(i, j - i + 1), docToTarget, view: view, canvas: !d.Transparent); i = j; continue; }
+            if (clip is SKRect r) { c.Save(); c.ClipRect(r); DrawLayer(c, d.Layers[i], docToTarget, devPerDoc, pixelated, p); c.Restore(); } else DrawLayer(c, d.Layers[i], docToTarget, devPerDoc, pixelated, p);
+        }
+    }
+
     /// <summary>Flattens all visible layers at document size.</summary>
     public static SKBitmap Flatten(Doc d, SKColor? bg = null, Layer only = null, float scale = 1f)
     {
@@ -78,11 +90,7 @@ public static class Render
         using var c = new SKCanvas(b);
         using var p = new SKPaint();
         var m = SKMatrix.CreateScale(scale, scale);
-        foreach (var L in d.Layers)
-        {
-            if (only != null && L != only) continue;
-            DrawLayer(c, L, m, scale, false, p, only != null ? 1f : null, only != null);
-        }
+        if (only != null) DrawLayer(c, only, m, scale, false, p, 1f, true); else DrawLayers(c, d, m, scale, false, p);
         return b;
     }
 
@@ -96,6 +104,14 @@ public static class Render
         using var p = new SKPaint();
         DrawLayer(c, L, SKMatrix.CreateScale(s, s), s, false, p, 1f, true);
         return b;
+    }
+
+    /// <summary>Little picture of objects, as large as they fit.</summary>
+    public static SKBitmap ObjectsThumb(List<Layer> objects, int w, int h)
+    {
+        var b = Pix.New(w, h); var r = SKRect.Empty; foreach (var L in objects) if (L.Visible || objects.Count == 1) { var q = L.Xf.MapRect(DocScene.Box(L)); r = r.IsEmpty ? q : SKRect.Union(r, q); } if (r.IsEmpty) return b;
+        float s = MathF.Min((w - 6) / MathF.Max(r.Width, 1e-3f), (h - 6) / MathF.Max(r.Height, 1e-3f)); using var c = new SKCanvas(b);
+        DocScene.Draw(c, Enumerable.Reverse(objects), new SKMatrix(s, 0, w / 2f - r.MidX * s, 0, s, h / 2f - r.MidY * s, 0, 0, 1), objects.Count == 1 ? 1 : null, objects.Count == 1); return b;
     }
 
     public static SKBitmap DocThumb(Doc d, int max)
@@ -113,8 +129,7 @@ public static class Render
         using (var p = new SKPaint())
         {
             var m = SKMatrix.CreateTranslation(-x, -y);
-            foreach (var L in d.Layers)
-                if (only == null || L == only) DrawLayer(c, L, m, 1f, true, p);
+            if (only != null) DrawLayer(c, only, m, 1f, true, p); else DrawLayers(c, d, m, 1f, true, p);
         }
         return b.GetPixel(0, 0);
     }

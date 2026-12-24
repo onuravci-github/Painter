@@ -8,7 +8,6 @@ namespace Painter;
 /// <summary>The 3D scene's own controls: the bar at the bottom of the canvas and the panel on the right.</summary>
 public partial class MainWindow
 {
-    Button standBtn;
     /// <summary>The tool from before the scene was opened: closing it goes back to that one.</summary>
     Tool before3D;
 
@@ -25,8 +24,6 @@ public partial class MainWindow
         Txt(Loc.T("view.top"), null, () => View.V3.LookFrom(0, 88));
         Bar3DRow.Children.Add(U.IconBtn("reset", Loc.T("view.home"), () => View.V3.LookFrom(View3D.HomeYaw, View3D.HomePitch), 16));
         Sep();
-        standBtn = Txt(Loc.T("view.stand"), Loc.T("view.stand_tip"), () => View.V3.Stand());
-        Sep();
         Bar3DRow.Children.Add(new ContentControl { Content = Icons.Get("gap", 17), Foreground = U.Sub, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0), ToolTip = Loc.T("view.gap") });
         var sl = new Slider { Width = 90, Minimum = 0, Maximum = 2.5, Value = Settings.LayerGap3D, VerticalAlignment = VerticalAlignment.Center, ToolTip = Loc.T("view.gap") };
         sl.ValueChanged += (s, e) => { View.V3.Gap = (float)sl.Value; Settings.LayerGap3D = (float)sl.Value; View.V3.Structure(); };
@@ -35,8 +32,6 @@ public partial class MainWindow
         Bar3DRow.Children.Add(U.IconBtn("export", Loc.T("view.save"), () => _ = SaveView3D(), 17));
         Bar3DRow.Children.Add(U.IconBtn("close", Loc.T("main.close3d_tip"), Toggle3D, 17));
     }
-
-    void SyncBar3D() { if (standBtn != null) standBtn.IsEnabled = View.V3.HasChosen; }
 
     public void Toggle3D()
     {
@@ -47,7 +42,6 @@ public partial class MainWindow
             TCanvas.CancelPending(); // the frame is invisible in 3D: don't let it crop unseen
             View.V3.Enter(); btn3D.IsChecked = true; Bar3D.Visibility = Visibility.Visible;
             before3D = View.Tool; if (View.Tool != TObj) SelectTool(TObj); else BuildOptions(); // the hand for objects first; the brushes are one click away
-            SyncBar3D();
         }
         BuildSelActions();
     }
@@ -80,7 +74,6 @@ public partial class MainWindow
             if (View.V3.Armed is string a) { View.V3.Arm(a); return; }
             var A = View.Tool == TObj ? View.V3.ChosenLayer : null; if (A?.Obj3D != null && A.Obj3D.Color != Color) Obj3DTool.Restyle(Doc, A, Color, A.Obj3D.Gloss);
         };
-        SyncBar3D();
     }
 
     /// <summary>The scene as it is seen now, as a picture file.</summary>

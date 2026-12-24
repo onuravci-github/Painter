@@ -11,6 +11,8 @@ namespace Painter;
 /// <summary>document.json of a project file (.painter).</summary>
 public sealed class ProjectMeta
 {
+    /// <summary>3D objects are drawn from their shape; the picture stored with them is only for older versions (since 0.0.6).</summary>
+    public bool LiveObjects;
     public int Version = 2, Width, Height, Active;
     public string Paper;
     public bool Transparent;
@@ -142,7 +144,7 @@ public static class FileIO
     /// <summary>Writes the project in the current format (whatever the file's extension is).</summary>
     public static void SaveProject(Snapshot s, string path)
     {
-        var meta = new ProjectMeta { Width = s.W, Height = s.H, Active = s.Active, Paper = s.Paper.ToString(), Transparent = s.Transparent };
+        var meta = new ProjectMeta { LiveObjects = true, Width = s.W, Height = s.H, Active = s.Active, Paper = s.Paper.ToString(), Transparent = s.Transparent };
         var tmp = path + ".tmp";
         using (var fs = File.Create(tmp))
         using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
@@ -215,6 +217,7 @@ public static class FileIO
         if (d.Layers.Count == 0) d.Layers.Add(new Layer { Name = Loc.F("doc.layer_n", 1), Bmp = Pix.New(d.W, d.H) });
         d.Active = d.Layers[Math.Clamp(meta.Active, 0, d.Layers.Count - 1)];
         CollageFile.Read(meta.Collage, zip, d);
+        DocScene.AfterLoad(d, meta.LiveObjects);
         return d;
     }
 

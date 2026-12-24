@@ -9,6 +9,7 @@ public static class MirrorOps
     public static bool FlipSelection(Doc d, bool horizontal)
     {
         if (d.Sel == null) return false;
+        if (d.Active?.Obj3D != null) { if (Doc.PlainTarget(d) is not Layer q) return false; d.Active = q; } // (the picture is flipped, not an object)
         var bmp = DocOps.CopySelection(d, out var o);
         if (bmp == null) return false;
         var sel = new SKPath(d.Sel);

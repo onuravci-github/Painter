@@ -28,11 +28,11 @@ public static class FloatOps
         if (d.Sel == null) return null;
         Commit(d);
         var src = d.Active;
-        if (!HasPixels(d, src))
+        if (!HasPixels(d, src) || src.Obj3D != null)
         {
             src = null;
             for (int i = d.Layers.Count - 1; i >= 0; i--)
-                if (HasPixels(d, d.Layers[i])) { src = d.Layers[i]; break; }
+                if (d.Layers[i].Obj3D == null && HasPixels(d, d.Layers[i])) { src = d.Layers[i]; break; }
             if (src == null) return null;
         }
         if (!Plain(src))

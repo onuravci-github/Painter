@@ -215,7 +215,8 @@ public sealed partial class CanvasView : DrawnElement
         if (Doc.Transparent) using (var cp = new SKPaint { Shader = Checker() }) c.DrawRect(cr, cp);
         else using (var pp = new SKPaint { Color = Doc.Paper }) c.DrawRect(cr, pp);
         bool pix = Z >= 2f;
-        foreach (var L in Doc.Layers) Painter.Render.DrawLayer(c, L, m, Z, pix, lp);
+        // drawings end at the canvas edge, 3D objects may stick out of it
+        c.Restore(); Painter.Render.DrawLayers(c, Doc, m, Z, pix, lp, cr, new SKRectI(0, 0, pw, ph)); c.Save(); c.ClipRect(cr);
         if (Win != null && Win.Settings.Grid && Win.Settings.GridSize > 1)
         {
             float step = Win.Settings.GridSize * Z;
@@ -228,7 +229,7 @@ public sealed partial class CanvasView : DrawnElement
             for (float gy = 0; gy <= Doc.H; gy += Win.Settings.GridSize * every, n++) { float y = MathF.Round(Oy + gy * Z) + 0.5f; c.DrawLine(cr.Left, y, cr.Right, y, n % 5 == 0 ? gp5 : gp); }
         }
         c.Restore();
-        if (Tool is MoveTool && Doc.Active.Visible && !Doc.Active.IsBackground)
+        if (Tool is MoveTool && Doc.Active.Visible && !Doc.Active.IsBackground && Doc.Active.Obj3D == null)
         {
             c.Save();
             c.ClipRect(cr, SKClipOperation.Difference);

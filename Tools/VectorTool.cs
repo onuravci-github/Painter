@@ -419,7 +419,9 @@ public sealed class VectorTool : Tool
             }
             var top = VectorAt(p.Doc);
             if (OnSelectedBody(ed, v, top, p.Doc)) { Begin(ed, v, Mode.Move); return; }
-            pick = top;
+            // another shape under the pointer: a click chooses it, a drag moves it
+            if (top != null && Live(top) is VecInfo tv) { if (!pend.Is(top) && FinishPending()) top = VectorAt(p.Doc); if (top != null && Live(top) is VecInfo tv2) { dismissed = null; DocOps.SetActive(D, top); Begin(top, tv2, Mode.Move); return; } }
+            pick = null;
         }
         // pressed elsewhere: a new vector waiting for its layer is finished first
         if (pick == null || !pend.Is(pick))
@@ -446,7 +448,7 @@ public sealed class VectorTool : Tool
         }
         if (mode == Mode.Create)
         {
-            if (!created && Dist(downDip, p.Dip) < 4) return;
+            if (!created && Dist(downDip, p.Dip) < Obj3DTool.DragDistance) return;
             var v = NewInfo(CreatePoints(downDoc, p.Doc, p.Shift));
             if (!created) Insert(v);
             else Apply(D, L, v, null);
@@ -454,7 +456,7 @@ public sealed class VectorTool : Tool
             return;
         }
         if (L == null || start == null) return;
-        if (!changed && Dist(downDip, p.Dip) < 2) return;
+        if (!changed && Dist(downDip, p.Dip) < (mode == Mode.Move ? Obj3DTool.DragDistance : 2)) return;
         var delta = p.Doc - downDoc;
         if (mode == Mode.Move)
         {
@@ -560,8 +562,7 @@ public sealed class VectorTool : Tool
         {
             if (created) { DocOps.Commit(D, VecRender.Name(Kind), before); TrackPending(L); }
             else if (pick != null) { dismissed = null; DocOps.SetActive(D, pick); }   // select the clicked vector
-            else if (hadSel) { if (Sel().l != null) dismissed = D.Active; }         // clicked on empty space: drop the selection
-            else if (Dist(downDip, p.Dip) < 4) DropDefault();                      // click with no selection: default-size shape
+            else if (hadSel && Sel().l != null) dismissed = D.Active;               // clicked on empty space: drop the selection (a click never makes a shape)
             before = null; L = null; pick = null;
             V.Overlay.InvalidateVisual();
             Hover(p);
@@ -577,21 +578,6 @@ public sealed class VectorTool : Tool
         before = null; start = null; startBmp = null; startRaw = null;
         V.Overlay.InvalidateVisual();
         Hover(p);
-    }
-
-    /// <summary>Places a shape ~150 DIP in size on screen (a horizontal line for lines) at the clicked spot.</summary>
-    void DropDefault()
-    {
-        if (before == null) return;
-        float s = (float)(150 / V.DipPerDoc);
-        s = Math.Clamp(s, 8, Math.Max(8, Math.Max(D.W, D.H)));
-        var c = downDoc;
-        bool line = VecRender.IsLine(Kind);
-        var a = new SKPoint(c.X - s / 2, line ? c.Y : c.Y - s / 2);
-        var b = new SKPoint(c.X + s / 2, line ? c.Y : c.Y + s / 2);
-        Insert(NewInfo(CreatePoints(a, b, false)));
-        DocOps.Commit(D, VecRender.Name(Kind), before);
-        TrackPending(L);
     }
 
     void TrackPending(Layer l) { if (pend.Is(l)) pend.Track(); }

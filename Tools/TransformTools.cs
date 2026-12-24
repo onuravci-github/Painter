@@ -49,7 +49,7 @@ public sealed class MoveTool : Tool
 
     static Fr Frame(Layer l)
     {
-        if (l == null || l.Bmp == null) return new Fr(SKMatrix.Identity, SKRect.Empty, null);
+        if (l == null || l.Bmp == null || l.Obj3D != null) return new Fr(SKMatrix.Identity, SKRect.Empty, null);
         if (l.FloatOf != null && l.FloatBox is SKRect fb) return new Fr(l.Xf, fb, null);
         var v = VectorTool.Live(l);
         // a shape: its own (rotated) box; a line/curve: the drawn pixels (its points are transformed)
@@ -101,6 +101,7 @@ public sealed class MoveTool : Tool
             // this press only places it; it doesn't go on to drag the layer
             if (Hit(ff, p.Dip) < 0 && !Inside(ff, p.Doc)) { FloatOps.Commit(D); V.InvalidateAll(); V.Overlay.InvalidateVisual(); return; }
         }
+        else if (D.Active?.Obj3D != null || Hit(Frame(D.Active), p.Dip) < 0) { if (W.TObj.Grab(p)) { cur = Cursors.SizeAll; V.UpdateCursor(); return; } W.TObj.LetGo(); }
         var l = D.Active; var f = Frame(l);
         int h = l != null && l.Visible ? Hit(f, p.Dip) : -1;
         if (h == 10) { if (l.FloatOf != null) FloatOps.Stamp(D); else DocOps.Duplicate(D); W?.Toast(Loc.T("frame.stamped")); return; }
@@ -143,8 +144,10 @@ public sealed class MoveTool : Tool
 
     public override void Move(ToolInput p)
     {
+        if (W.TObj.Holding) { if (p.Left) W.TObj.Drag(p); return; }
         if (drag < 0)
         {
+            if (D.Active?.FloatOf == null && W.TObj.Over(p) is Cursor oc && (D.Active?.Obj3D != null || Hit(Frame(D.Active), p.Dip) < 0)) { hover = -1; if (oc != cur) { cur = oc; V.UpdateCursor(); } return; }
             var f = Frame(D.Active);
             int h = D.Active?.Visible == true ? Hit(f, p.Dip) : -1;
             if (h != hover) { hover = h; V.Overlay.InvalidateVisual(); }
@@ -229,7 +232,7 @@ public sealed class MoveTool : Tool
 
     public override void Up(ToolInput p)
     {
-        Snap.Clear(); V.Overlay.InvalidateVisual();
+        Snap.Clear(); V.Overlay.InvalidateVisual(); if (W.TObj.Holding) { W.TObj.Drop(); return; }
         if (drag < 0) return;
         int d = drag; drag = -1;
         if (changed)
@@ -242,11 +245,12 @@ public sealed class MoveTool : Tool
 
     public override void Deactivate()
     {
-        if (drag >= 0) Up(new ToolInput { Doc = p0 });
+        if (drag >= 0 || W.TObj.Holding) Up(new ToolInput { Doc = p0 });
     }
 
     public override void Overlay(DrawingContext dc)
     {
+        if (drag < 0 && D.Active?.FloatOf == null) W.TObj.ShowFrame(dc);
         var l = D.Active; var f = Frame(l);
         if (f.Empty || !l.Visible) return;
         string txt = null;
@@ -261,6 +265,7 @@ public sealed class MoveTool : Tool
 
     public override bool Key(Key k, ModifierKeys m)
     {
+        if (k == System.Windows.Input.Key.Escape && (W.TObj.CancelDrag() || W.TObj.Chosen != null)) { W.TObj.LetGo(); return true; }
         float s = m.HasFlag(ModifierKeys.Shift) ? 10 : 1;
         float dx = k == System.Windows.Input.Key.Left ? -s : k == System.Windows.Input.Key.Right ? s : 0;
         float dy = k == System.Windows.Input.Key.Up ? -s : k == System.Windows.Input.Key.Down ? s : 0;

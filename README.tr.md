@@ -14,12 +14,12 @@ kolaj yapın, basit 3B nesnelerle oynayın — yerel yapay zekâyla tek tıkla n
 ## Özellikler
 
 - **Boyama:** yuvarlak fırça, yumuşak fırça, renk karıştırıcı, ıslak boya, suluboya, mürekkepli kalem, işaretçi, kurşun kalem, silgi; iki renk (sol / sağ fare tuşu), kova, damlalık.
-- **Katmanlar:** ekle, sırala, gizle, opaklık, birleştir; resimleri sürükleyip katman olarak ekle; saydam tuval. Bir nesneye tıklayınca katmanı seçilir; her nesnenin çerçevesinde boyutlandırma, genişletme, damgalama ve döndürme tutamaçları var. Yeni şekiller ve 3B nesneler seçili katmana eklenir (istersen kendi katmanlarına).
+- **Katmanlar:** ekle, sırala, gizle, opaklık, birleştir; resimleri sürükleyip katman olarak ekle; saydam tuval. Bir nesneye tıklayınca katmanı seçilir; her nesnenin çerçevesinde boyutlandırma, genişletme, damgalama ve döndürme tutamaçları var. Yeni şekiller seçili katmana eklenir (istersen kendi katmanlarına); 3B nesneler hep nesne olarak kalır.
 - **Seçim:** dikdörtgen, elips, kement, sihirli değnek; taşı, çevir, aynala, yeni katmana kes.
 - **Sihirli seçim (yapay zekâ):** fareyle nesnenin üstüne gel ve tıkla — SAM 2.1 temiz kenarlarla seçer.
 - **Arka planı kaldır (yapay zekâ):** tek tık; yumuşak kenar; geri alınabilir.
 - **Yazı, şekil ve vektör çizimler** sonradan da düzenlenebilir.
-- **3B sahne:** tuvalin zeminde durur, bütün 3B nesneler doğru derinlik, ışık ve temiz gölgelerle aynı dünyadadır. Kamerayı döndür, kaydır, yakınlaştır; şekilleri zemine, tuvale ya da birbirinin üstüne koy; çerçevesinin etrafındaki düğmelerle çevir, eğ, genişlet, büyüt, yaklaştır ya da uzaklaştır, orada boya; görünümü resim olarak kaydet.
+- **3B sahne:** bütün 3B nesneler tuvalinle aynı dünyada, doğru derinlik ve ışıkla boşlukta durur. Projede hep 3B nesne olarak kalırlar; istediğin an herhangi birini yeniden seçebilirsin. Basıp sürükleyince nesne oluşur, tıklayınca seçilir. Kamerayı döndür, kaydır, yakınlaştır; nesneyi çerçevesinin etrafındaki düğmelerle çevir, eğ, genişlet, büyüt, yaklaştır ya da uzaklaştır, orada boya; görünümü resim olarak kaydet.
 - **Kolaj:** hazır şablonlar ya da serbest boyut; fotoğrafları hücrelere bırak, her birini kaydır, yakınlaştır ve döndür; istediğin arka plan rengi. Çizim hücrelerin içinde kalır.
 - **Tuval:** kırp, boyutlandır, döndür, yeniden örnekle.
 - **Gezgin'den toplu boyutlandırma:** resimleri seç → sağ tık → *Painter ile yeniden boyutlandır* (yüzde ya da piksel, sığdır / doldur / kenar / esnet, biçim, kalite).

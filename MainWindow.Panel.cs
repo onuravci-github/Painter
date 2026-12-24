@@ -194,7 +194,8 @@ public partial class MainWindow
             SliderRow(Loc.T("panel.line_width"), 1, 80, Settings.ShapeWidth, v => $"{Math.Round(v)}px", Num, v => { Settings.ShapeWidth = (float)Math.Round(v); if (isVec) RestyleVecLater(); });
             if (isVec) textColorHook = RestyleVec;
         }
-        // where new shapes, lines and 3D objects go: their own layer, or the selected layer
+        if (is3) return; // a 3D object is always an object of its own
+        // where new shapes and lines go: their own layer, or the selected layer
         var own = new ToggleButton { Style = U.S("Chip"), Content = Loc.T("panel.objects_new_layer"), ToolTip = Loc.T("panel.objects_new_layer_tip"), IsChecked = Settings.ObjectsOnNewLayer, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0) };
         own.Click += (s, e) => { Settings.ObjectsOnNewLayer = own.IsChecked == true; Settings.Save(); };
         P(own);

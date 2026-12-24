@@ -1,7 +1,7 @@
 {
   "id": "Creaps.Painter",
   "name": "Painter",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "exe": "Painter.exe",
   "description": {
     "en": "Paint, edit photos and make collages, with local AI tools.",

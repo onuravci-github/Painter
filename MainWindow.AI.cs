@@ -24,6 +24,7 @@ public partial class MainWindow
     public async void RemoveBackground()
     {
         if (bgBusy) return;
+        if (Doc.Active?.Obj3D != null) { Toast(Loc.T("bg.object")); return; }
         if (!AI.HasBg)
         {
             bgBusy = true;

@@ -300,13 +300,19 @@ public partial class MainWindow
         AddFilesAsLayers(files, at);
     }
 
+    /// <summary>The object copied last, and what its picture on the clipboard looks like: pasting that picture here gives the object again.</summary>
+    (Obj3DInfo info, SKMatrix xf, string name, float opacity, long mark)? copied;
+    /// <summary>Tells a picture on the clipboard: its size and its transparency (colors may change a little on the way).</summary>
+    static long MarkOf(SKBitmap b) { long h = b.Width * 65537L + b.Height; for (int y = 0; y < b.Height; y += 1 + b.Height / 64) for (int x = 0; x < b.Width; x += 1 + b.Width / 64) h = h * 31 + (Pix.AlphaAt(b, x, y) >> 6); return h; }
+
     void CopySel()
     {
-        var b = DocOps.CopySelection(Doc, out _);
+        copied = null; var b = DocOps.CopySelection(Doc, out _);
         if (b == null) { Toast(Loc.T("file.nothing_to_copy")); return; }
+        if (Doc.Sel == null && Doc.Active is { Obj3D: not null } ob) copied = (ob.Obj3D, ob.Xf, ob.Name, ob.Opacity, MarkOf(b));
         FileIO.CopyToClipboard(b);
         b.Dispose();
-        Toast(Doc.Sel != null ? Loc.T("file.copied_selection") : Loc.T("file.copied_layer"));
+        Toast(copied != null ? Loc.T("file.copied_object") : Doc.Sel != null ? Loc.T("file.copied_selection") : Loc.T("file.copied_layer"));
     }
 
     void CutSel()
@@ -324,6 +330,7 @@ public partial class MainWindow
     {
         var items = await FileIO.FromClipboardAsync();
         if (items.Count == 0) { Toast(Loc.T("file.clipboard_empty")); return; }
+        if (items.Count == 1 && copied is var (info, xf, nm, op, mark) && MarkOf(items[0].bmp) == mark) { items[0].bmp.Dispose(); PasteObject(info, xf, nm, op); return; }
         if (Doc.Pristine && items.Count == 1)
         {
             var (b0, _) = items[0];
@@ -342,6 +349,13 @@ public partial class MainWindow
         }
         finally { Doc.Undo.EndGroup(); }
         SelectTool(TMove);
+    }
+
+    /// <summary>Puts a copy of the object a little beside the place it was copied from; copying again and pasting goes on from there.</summary>
+    void PasteObject(Obj3DInfo info, SKMatrix xf, string name, float opacity)
+    {
+        var before = Doc.Capture(); var L = new Layer { Name = name, Obj3D = info, Xf = xf, Opacity = opacity }; DocScene.Refresh(L); DocOps.Beside(L); var c = DocScene.Center(L); if (c.X < 0 || c.Y < 0 || c.X > Doc.W || c.Y > Doc.H) L.Xf = DocOps.Mul(DocOps.T(Doc.W / 2f - c.X, Doc.H / 2f - c.Y), L.Xf);
+        Doc.Layers.Insert(DocScene.IndexForObject(Doc), L); Doc.Active = L; copied = copied.Value with { info = L.Obj3D, xf = L.Xf }; DocOps.Commit(Doc, Loc.T("file.undo_paste"), before); if (!View.V3.Visible) SelectTool(TMove);
     }
 
     // ===================== File page =====================

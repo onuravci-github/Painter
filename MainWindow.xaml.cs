@@ -70,7 +70,7 @@ public partial class MainWindow : Window
 #endif
         View.V3.Exited += () => { btn3D.IsChecked = false; Bar3D.Visibility = Visibility.Collapsed; };
         View.V3.Picked += () => RefreshLayers();
-        View.V3.Changed += () => { SyncBar3D(); if (View.V3.On) BuildOptions(); };
+        View.V3.Changed += () => { if (View.V3.On) BuildOptions(); };
         toastTimer.Tick += (s, e) => HideToast();
         // hovering the notice keeps it open
         ToastBox.MouseEnter += (s, e) => toastTimer.Stop();

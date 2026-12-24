@@ -37,7 +37,7 @@ public static unsafe class DocOps
     public static bool PixelEdit(Doc d, Layer L, SKRect docArea, string name, Action<SKCanvas> draw)
     {
         docArea = SKRect.Intersect(docArea, d.CanvasRect);
-        if (docArea.IsEmpty) return false;
+        if (docArea.IsEmpty || L == null || L.Obj3D != null) return false; // a 3D object is no picture
         d.Undo.BeginGroup(name);
         try
         {
@@ -75,7 +75,7 @@ public static unsafe class DocOps
         undoName ??= Loc.T("undo.new_layer");
         var before = d.Capture();
         var L = new Layer { Name = name ?? NextName(d), Bmp = bmp ?? Pix.New(d.W, d.H), Xf = xf ?? SKMatrix.Identity };
-        d.Layers.Insert(d.ActiveIndex + 1, L);
+        d.Layers.Insert(DocScene.IndexForFlat(d), L);
         d.Active = L;
         Commit(d, undoName, before);
         return L;
@@ -97,6 +97,7 @@ public static unsafe class DocOps
         var before = d.Capture();
         var L = new Layer { Name = Loc.F("doc.copy_name", s.Name), Bmp = s.Bmp.Copy(), Xf = s.Xf, Opacity = s.Opacity, Visible = s.Visible, Text = s.Text, Obj3D = s.Obj3D, Vec = s.Vec };
         d.Layers.Insert(d.ActiveIndex + 1, L);
+        if (L.Obj3D != null) Beside(L);
         d.Active = L;
         Commit(d, Loc.T("undo.duplicate_layer"), before);
     }
@@ -161,7 +162,7 @@ public static unsafe class DocOps
         foreach (var s in src)
         {
             var L = new Layer { Name = Loc.F("doc.copy_name", s.Name), Bmp = s.Bmp.Copy(), Xf = s.Xf, Opacity = s.Opacity, Visible = s.Visible, Text = s.Text, Obj3D = s.Obj3D, Vec = s.Vec };
-            d.Layers.Insert(d.Layers.IndexOf(s) + 1, L);
+            d.Layers.Insert(d.Layers.IndexOf(s) + 1, L); if (L.Obj3D != null) Beside(L);
             copies.Add(L);
             if (s == d.Active) newActive = L;
         }
@@ -170,6 +171,9 @@ public static unsafe class DocOps
         return copies;
     }
 
+    /// <summary>A second object in the very same place could not be seen: it stands a little beside the first.</summary>
+    public static void Beside(Layer L) { float k = DocScene.Radius(L) * 0.35f; L.Xf = Mul(T(k, k), L.Xf); L.Obj3D = L.Obj3D with { Z = L.Obj3D.Z + k }; }
+
     /// <summary>
     /// Merges the selected layers into one layer (in order). Hidden layers are not merged and stay in place;
     /// if all are hidden they are merged anyway and the result stays hidden. The result takes the place of the topmost selected layer;
@@ -177,7 +181,7 @@ public static unsafe class DocOps
     /// </summary>
     public static Layer MergeLayers(Doc d, IEnumerable<Layer> layers)
     {
-        var m = d.Layers.Where(layers.Contains).ToList();
+        var m = d.Layers.Where(l => layers.Contains(l) && l.Obj3D == null).ToList(); // 3D objects stay objects
         bool allHidden = m.Count > 0 && m.All(l => !l.Visible);
         if (!allHidden) m = m.Where(l => l.Visible).ToList();
         if (m.Count < 2) return null;
@@ -237,6 +241,7 @@ public static unsafe class DocOps
         int i = d.ActiveIndex;
         if (i <= 0) return false;
         var up = d.Layers[i]; var lo = d.Layers[i - 1];
+        if (up.Obj3D != null || lo.Obj3D != null) return false; // 3D objects stay objects
         var before = d.Capture();
         SKRectI r;
         if (lo.IsBackground) r = new SKRectI(0, 0, d.W, d.H);
@@ -267,15 +272,18 @@ public static unsafe class DocOps
     public static void FlattenAll(Doc d)
     {
         var before = d.Capture();
+        // the 3D objects stay as they are, above the flattened picture
+        var objs = d.Layers.Where(l => l.Obj3D != null).ToList(); d.Layers.RemoveAll(l => l.Obj3D != null); if (d.Layers.Count == 0) { d.Restore(before); return; }
         var bmp = Render.Flatten(d);
         var bgL = d.Layers.FirstOrDefault(l => l.IsBackground);
         var L = new Layer { Name = Loc.T("doc.background"), Bmp = bmp, IsBackground = bgL != null, BgColor = bgL?.BgColor ?? SKColors.White };
-        d.Layers.Clear(); d.Layers.Add(L); d.Active = L;
+        d.Layers.Clear(); d.Layers.Add(L); d.Layers.AddRange(objs); d.Active = L;
         Commit(d, Loc.T("undo.flatten"), before);
     }
 
     static SKPoint ContentCenter(Layer L)
     {
+        if (L.Obj3D != null) return new SKPoint(L.Obj3D.Size / 2f, L.Obj3D.Size / 2f);
         var cb = L.ContentBounds();
         var r = cb.IsEmpty ? L.LocalRect : Pix.F(cb);
         return new SKPoint(r.MidX, r.MidY);
@@ -375,13 +383,7 @@ public static unsafe class DocOps
             // resizing the picture resizes the 3D scene with it
             if (L.Obj3D != null && !float.IsNaN(L.Obj3D.Z)) { float k = MathF.Sqrt(MathF.Abs(m.ScaleX * m.ScaleY - m.SkewX * m.SkewY)); if (MathF.Abs(k - 1) > 1e-4f) L.Obj3D = L.Obj3D with { Z = L.Obj3D.Z * k }; }
             if (L.IsBackground) RebakeBackground(L, w, h);
-            else if (bake)
-            {
-                // an edited 3D image still counts as "edited" after resampling (so a light/color change doesn't overwrite it)
-                bool ed = L.Obj3D != null && Obj3DTool.Edited(L.Bmp);
-                Bake(L);
-                if (ed) Obj3DTool.MarkEdited(L.Bmp);
-            }
+            else if (bake && L.Obj3D == null) Bake(L); // (an object is drawn from its shape: nothing to bake)
         }
         if (d.Sel != null) { var s = new SKPath(d.Sel); s.Transform(m); d.Sel = s; }
         d.W = w; d.H = h;
@@ -535,7 +537,7 @@ public static unsafe class DocOps
     {
         name ??= Loc.T("undo.delete");
         if (d.Sel == null) return false;
-        var L = d.Active; var sel = d.Sel;
+        var L = d.Active?.Obj3D != null ? Doc.PlainTarget(d) : d.Active; var sel = d.Sel; if (L == null) return false; // an object is not cut
         return PixelEdit(d, L, sel.Bounds, name, c =>
         {
             using var p = L.IsBackground
@@ -556,7 +558,7 @@ public static unsafe class DocOps
             if (cut) DeleteSelection(d, name);
             var before = d.Capture();
             var L = new Layer { Name = cut ? Loc.T("doc.cut_piece") : Loc.T("doc.selection_copy"), Bmp = bmp, Xf = T(o.X, o.Y) };
-            d.Layers.Insert(d.ActiveIndex + 1, L);
+            d.Layers.Insert(DocScene.IndexForFlat(d), L);
             d.Active = L;
             d.Sel = null;
             setup?.Invoke(L);
@@ -589,6 +591,7 @@ public static unsafe class DocOps
         {
             var L = d.Layers[i];
             if (!L.Visible || L.IsBackground || L.EditHidden || L.Bmp == null || L.Opacity <= 0.02f) continue;
+            if (L.Obj3D != null) { if (DocScene.Pick(d, pt) is Layer ob) return ob; while (i > 0 && d.Layers[i - 1].Obj3D != null) i--; continue; }
             if (!L.Xf.TryInvert(out var inv)) continue;
             var q = inv.MapPoint(pt);
             if (L.Text != null) { if (L.LocalRect.Contains(q)) return L; continue; }

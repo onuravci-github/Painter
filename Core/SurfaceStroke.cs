@@ -13,6 +13,9 @@ public static unsafe partial class Obj3DRender
         readonly Vector3 col; readonly float op, hard, r; readonly bool erase; Vector3? last; Vector3 lastN;
         public PaintTex Tex { get; private set; }
         public bool Any { get; private set; }
+        /// <summary>Only paint where this says so (point on the object as it is, unit sphere): the selection.</summary>
+        public Func<Vector3, bool> Where;
+        readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> hit = new();
 
         /// <summary>radius: of the brush, in object units (the object's bounding sphere has radius 1).</summary>
         public SurfaceStroke(string kind, Vector3 st, PaintTex tex, SKColor color, float opacity, float hard, bool erase, float radius)
@@ -46,7 +49,7 @@ public static unsafe partial class Obj3DRender
             var a = last ?? p; var na = last == null ? n : lastN; var d = p - a; float l2 = d.LengthSquared();
             if (last != null && l2 < r * r * 0.0016f) return;
             last = p; lastN = n; float inv = l2 > 1e-10f ? 1 / l2 : 0, r2 = r * r, edge = MathF.Max(1 - hard, 0.004f / r);
-            var hit = new System.Collections.Concurrent.ConcurrentDictionary<int, byte>(); var near = new List<int>();
+            var near = new List<int>();
             for (int t = 0; t < tris.Length; t++)
             {
                 var q = new Vector3(tris[t].X, tris[t].Y, tris[t].Z) - a; float u = Math.Clamp(Vector3.Dot(q, d) * inv, 0, 1), R = r + tris[t].W;
@@ -60,16 +63,21 @@ public static unsafe partial class Obj3DRender
                     var q = P * map - a; float u = Math.Clamp(Vector3.Dot(q, d) * inv, 0, 1), d2 = (q - d * u).LengthSquared(); if (d2 >= r2) return;
                     // not through to the other side of a thin object
                     float face = Vector3.Dot(Vector3.Normalize(N * ni), Vector3.Lerp(na, n, u)); if (face < -0.15f) return;
-                    float v = Smooth(0, 1, (1 - MathF.Sqrt(d2) / r) / edge) * Smooth(-0.15f, 0.1f, face); byte b = (byte)(v * 255 + 0.5f); if (b == 0) return;
+                    float v = Smooth(0, 1, (1 - MathF.Sqrt(d2) / r) / edge) * Smooth(-0.15f, 0.1f, face); byte b = (byte)(v * 255 + 0.5f); if (b == 0 || (Where != null && !Where(P * map))) return;
                     int ti = f * at.TPF + (y >> 5) * at.TX + (x >> 5); var ct = cov[ti];
                     if (ct == null) { Interlocked.CompareExchange(ref cov[ti], new byte[PaintTex.TT], null); ct = cov[ti]; }
                     int o = ((y & 31) << 5) + (x & 31); if (b > ct[o]) { ct[o] = b; hit.TryAdd(ti, 0); }
                 });
             });
+        }
+
+        /// <summary>Lays the new paint on the surface (once for all points of a mouse move).</summary>
+        public void Apply()
+        {
             if (hit.IsEmpty) return;
             Any = true; var tiles = Tex != null ? (byte[][])Tex.Tiles.Clone() : new byte[at.Tiles][];
             Parallel.ForEach(hit.Keys, ti => tiles[ti] = MixTile(start?.Tiles[ti], cov[ti], col, op, erase));
-            Tex = new PaintTex(at.Torus, tiles);
+            Tex = new PaintTex(at.Torus, tiles); hit.Clear();
         }
     }
 }

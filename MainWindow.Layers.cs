@@ -31,6 +31,8 @@ public partial class MainWindow
     sealed class RowUI
     {
         public Layer L;
+        /// <summary>The row that stands for all 3D objects lying together (one scene): its objects from the top; L is the lowest. Null: an ordinary row.</summary>
+        public List<Layer> Group;
         public int Index;               // position in the list from the top (0 = topmost layer)
         public Border Row, Bar, Thumb;
         public Image Img;
@@ -42,6 +44,7 @@ public partial class MainWindow
         public DropShadowEffect Shadow;
         public double Cur, Tgt, Tau = 0.04, Lift, LiftTgt;
         public bool Exact, Hover, Lifted;
+        public FrameworkElement Open; public long ThumbV; public SKBitmap ThumbBmp; public BitmapSource Pic; // group row
     }
 
     sealed class LayerDrag
@@ -55,7 +58,8 @@ public partial class MainWindow
     }
 
     readonly List<RowUI> rows = new();
-    readonly Dictionary<Layer, RowUI> rowOf = new();
+    readonly Dictionary<Layer, RowUI> rowOf = new(), groupOf = new();
+    bool objectsOpen;                    // the single objects are listed below their row
     readonly HashSet<Layer> layerSel = new();
     Layer selPrimary, selAnchor;
     LayerDrag ldrag;
@@ -118,7 +122,7 @@ public partial class MainWindow
             int k = extGap;
             SetExtGap(-1);
             // the new layer is inserted above the active layer: make the layer below the gap active
-            if (k >= 0 && k < rows.Count && e.Data.GetDataPresent(DataFormats.FileDrop)) DocOps.SetActive(Doc, rows[k].L);
+            if (k >= 0 && k < rows.Count && e.Data.GetDataPresent(DataFormats.FileDrop)) DocOps.SetActive(Doc, rows[k].Group?[0] ?? rows[k].L);
         };
         BuildPaperRow();
         CanvasHost.SizeChanged += (s, e) => LayersCard.MaxHeight = Math.Max(160, CanvasHost.ActualHeight - 24);
@@ -171,7 +175,7 @@ public partial class MainWindow
     BitmapSource Thumb(Layer L)
     {
         if (thumbs.TryGetValue(L, out var t) && t.ver == L.Version && t.w == Doc.W && t.h == Doc.H) return t.src;
-        var bmp = Painter.Render.Thumb(Doc, L, 88, 64);
+        var bmp = L.Obj3D != null ? Painter.Render.ObjectsThumb(new List<Layer> { L }, 88, 68) : Painter.Render.Thumb(Doc, L, 88, 64);
         var src = Pix.ToBitmapSource(bmp);
         if (thumbs.TryGetValue(L, out var old)) old.bmp?.Dispose();
         thumbs[L] = (L.Version, bmp, src, Doc.W, Doc.H);
@@ -183,7 +187,7 @@ public partial class MainWindow
     void UpdateThumbs()
     {
         foreach (var r in rows)
-            if (!thumbs.TryGetValue(r.L, out var t) || t.ver != r.L.Version || t.w != Doc.W || t.h != Doc.H) r.Img.Source = Thumb(r.L);
+            if (r.Group != null) r.Img.Source = GroupThumb(r); else if (!thumbs.TryGetValue(r.L, out var t) || t.ver != r.L.Version || t.w != Doc.W || t.h != Doc.H) r.Img.Source = Thumb(r.L);
     }
 
     // ================= selection =================
@@ -307,6 +311,7 @@ public partial class MainWindow
     {
         var ls = SelectedLayers();
         if (ls.Count < 2) { MergeDownActive(); return; }
+        if (ls.Any(l => l.Obj3D != null)) { ls = ls.Where(l => l.Obj3D == null).ToList(); Toast(Loc.T("layers.objects_stay")); if (ls.Count < 2) return; }
         var vis = ls.Where(l => l.Visible).ToList();
         bool skippedHidden = vis.Count > 0 && vis.Count < ls.Count;
         if (skippedHidden)
@@ -331,6 +336,7 @@ public partial class MainWindow
         var L = Doc.Active;
         int i = Doc.Layers.IndexOf(L);
         if (i <= 0) { Toast(Loc.T("layers.nothing_below")); return; }
+        if (L.Obj3D != null || Doc.Layers[i - 1].Obj3D != null) { Toast(Loc.T("layers.objects_stay")); return; }
         if (!L.Visible || !Doc.Layers[i - 1].Visible) { Toast(Loc.T("layers.merge_hidden")); return; }
         WithSel(() => DocOps.MergeDown(Doc));
     }
@@ -365,9 +371,17 @@ public partial class MainWindow
         layerCount.Text = layerSel.Count > 1 ? Loc.F("layers.n_selected", layerSel.Count) : "";
         UpdatePaperRow();
 
-        int n = Doc.Layers.Count;
+        // from the top; 3D objects that lie together share one row, the single ones are listed below it when it is open
+        var items = new List<(Layer L, List<Layer> group)>();
+        for (int i = Doc.Layers.Count - 1; i >= 0; i--)
+        {
+            if (Doc.Layers[i].Obj3D == null) { items.Add((Doc.Layers[i], null)); continue; }
+            var g = new List<Layer>(); for (; i >= 0 && Doc.Layers[i].Obj3D != null; i--) g.Add(Doc.Layers[i]); i++;
+            items.Add((g[^1], g)); if (objectsOpen) foreach (var o in g) items.Add((o, null));
+        }
+        int n = items.Count;
         bool same = rows.Count == n;
-        for (int i = 0; same && i < n; i++) same = rows[i].L == Doc.Layers[n - 1 - i];
+        for (int i = 0; same && i < n; i++) { same = rows[i].L == items[i].L && (rows[i].Group != null) == (items[i].group != null); if (same) rows[i].Group = items[i].group; }
         if (same)
         {
             foreach (var r in rows) UpdateRow(r);
@@ -383,17 +397,18 @@ public partial class MainWindow
         }
         SetExtGap(-1);
         bool animate = rows.Count > 0 && LayersCard.IsVisible;
-        var oldY = rows.ToDictionary(r => r.L, r => r.Index * RowStep + r.Cur);
+        var oldY = rows.ToDictionary(r => r, r => r.Index * RowStep + r.Cur);
         foreach (var k in rowOf.Keys.Where(k => !live.Contains(k)).ToList()) rowOf.Remove(k);
+        foreach (var k in groupOf.Keys.Where(k => !live.Contains(k)).ToList()) groupOf.Remove(k);
         rows.Clear();
         bool moving = false;
         for (int i = 0; i < n; i++)
         {
-            var L = Doc.Layers[n - 1 - i];
-            if (!rowOf.TryGetValue(L, out var ui)) { ui = MakeRow(L, i); rowOf[L] = ui; }
-            else { ui.Index = i; UpdateRow(ui); }
+            var (L, group) = items[i]; var had = group != null ? groupOf : rowOf;
+            if (!had.TryGetValue(L, out var ui)) had[L] = ui = group != null ? MakeGroupRow(L, group, i) : MakeRow(L, i);
+            else { ui.Index = i; ui.Group = group; UpdateRow(ui); }
             // FLIP: a row that changed place slides from its old visible position into its new one
-            if (animate && oldY.TryGetValue(L, out var y0) && Math.Abs(y0 - i * RowStep) < RowStep * 12) { ui.Cur = y0 - i * RowStep; ui.Tau = 0.045; }
+            if (animate && oldY.TryGetValue(ui, out var y0) && Math.Abs(y0 - i * RowStep) < RowStep * 12) { ui.Cur = y0 - i * RowStep; ui.Tau = 0.045; }
             else ui.Cur = 0;
             ui.Tgt = 0; ui.LiftTgt = 0; ui.Exact = false;
             if (!animate && ui.Lifted) { ui.Lift = 0; UnliftRow(ui); }
@@ -409,6 +424,51 @@ public partial class MainWindow
             foreach (var r in rows) LayerList.Children.Add(r.Row);
         }
         if (moving) StartAnim();
+    }
+
+    /// <summary>The row of all 3D objects: a click opens and closes the list of the single ones, dragging moves them all in front of or behind the pictures.</summary>
+    RowUI MakeGroupRow(Layer L, List<Layer> group, int index)
+    {
+        var ui = new RowUI { L = L, Group = group, Index = index };
+        var row = new Border { CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 0, RowGap), Height = RowH, BorderThickness = new Thickness(1.2), BorderBrush = Brushes.Transparent, Cursor = U.Click, ClipToBounds = true, RenderTransformOrigin = U.Rel(0.5, 0.5), ToolTip = Loc.T("layers.objects_tip") };
+        ToolTipService.SetInitialShowDelay(row, 900); var tg = new TransformGroup(); tg.Children.Add(ui.S); tg.Children.Add(ui.T); row.RenderTransform = tg; ui.Row = row;
+        ui.Bar = new Border(); var content = new Grid { Margin = new Thickness(4, 0, 1, 0) };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) }); content.ColumnDefinitions.Add(new ColumnDefinition()); for (int i = 0; i < 3; i++) content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ui.Img = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(ui.Img, BitmapScalingMode.HighQuality);
+        ui.Thumb = new Border { Width = 44, Height = 34, CornerRadius = new CornerRadius(5), Child = ui.Img, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1) }; content.Children.Add(ui.Thumb);
+        ui.Name = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, Text = Loc.T("layers.objects") }; ui.Sub = new TextBlock { FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
+        ui.Names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) }; ui.Names.Children.Add(ui.Name); ui.Names.Children.Add(ui.Sub); Grid.SetColumn(ui.Names, 1); content.Children.Add(ui.Names);
+        ui.Open = Icons.Get("chevron", 14); ui.Open.Margin = new Thickness(2, 0, 4, 0); ui.Open.VerticalAlignment = VerticalAlignment.Center; ui.Open.RenderTransformOrigin = U.Rel(0.5, 0.5); Grid.SetColumn(ui.Open, 2); content.Children.Add(ui.Open);
+        ui.Trash = U.IconBtn("trash", Loc.T("layers.delete"), () => DeleteLayers(ui.Group.ToList()), 15); ui.Trash.Padding = new Thickness(5); Grid.SetColumn(ui.Trash, 3); content.Children.Add(ui.Trash);
+        ui.Eye = U.IconBtn("eye", Loc.T("layers.hide"), () => SetVisible(ui.Group.ToList(), !ui.Group.Any(x => x.Visible)), 16); ui.Eye.Padding = new Thickness(5); Grid.SetColumn(ui.Eye, 4); content.Children.Add(ui.Eye);
+        row.Child = content; row.MouseEnter += (s, e) => { if (ldrag != null) return; ui.Hover = true; UpdateRow(ui); }; row.MouseLeave += (s, e) => { if (ldrag != null || row.IsMouseCaptured) return; ui.Hover = false; UpdateRow(ui); };
+        Point down = default; bool held = false;
+        row.MouseLeftButtonDown += (s, e) => { if (ldrag == null) FinishAnimNow(); down = e.GetPosition(row); held = true; row.CaptureMouse(); e.Handled = true; };
+        row.MouseMove += (s, e) => { if (!held || ldrag != null) return; if (e.LeftButton != MouseButtonState.Pressed) { held = false; return; } double dy = e.GetPosition(row).Y - down.Y; if (Math.Abs(dy) > 5) BeginDrag(ui, e.GetPosition(LayerList).Y - dy); };
+        row.MouseLeftButtonUp += (s, e) =>
+        {
+            bool h = held; held = false; if (ldrag != null && ldrag.Grab == ui) { DropDrag(false); if (row.IsMouseCaptured) row.ReleaseMouseCapture(); return; }
+            if (row.IsMouseCaptured) row.ReleaseMouseCapture(); if (h) { objectsOpen = !objectsOpen; RefreshLayers(); } if (!row.IsMouseOver && ui.Hover) { ui.Hover = false; UpdateRow(ui); }
+        };
+        row.LostMouseCapture += (s, e) => { if (ldrag != null && ldrag.Grab == ui) { held = false; DropDrag(true); } };
+        UpdateRow(ui); return ui;
+    }
+
+    void UpdateGroupRow(RowUI ui)
+    {
+        bool sel = !objectsOpen && ui.Group.Any(layerSel.Contains), vis = ui.Group.Any(x => x.Visible);
+        ui.Row.Background = ui.Lifted || sel ? U.AccentTint : ui.Hover && ldrag == null ? U.Hover : Brushes.Transparent; ui.Row.BorderBrush = ui.Lifted ? U.Accent : Brushes.Transparent;
+        ui.Thumb.BorderBrush = sel ? U.Accent : U.Line; ui.Img.Source = GroupThumb(ui); ui.Img.Opacity = vis ? 1 : 0.35; ui.Name.FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal; ui.Name.Foreground = vis ? U.Ink : U.Sub;
+        ui.Sub.Text = Loc.F("layers.objects_n", ui.Group.Count); ui.Sub.Foreground = U.Sub; ui.Open.RenderTransform = new RotateTransform(objectsOpen ? 180 : 0);
+        ui.Eye.Content = Icons.Get(vis ? "eye" : "eyeoff", 16); ui.Eye.ToolTip = Loc.T(vis ? "layers.hide" : "layers.show"); ui.Eye.Foreground = vis ? IconInk : U.Sub;
+        ui.Trash.ToolTip = Loc.F("layers.delete_n_tip", ui.Group.Count); ui.Trash.Visibility = ui.Hover && ldrag == null && !ui.Lifted ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    /// <summary>All objects of the group together, filling the little picture.</summary>
+    BitmapSource GroupThumb(RowUI ui)
+    {
+        long v = 17; foreach (var l in ui.Group) v = v * 31 + l.Version + l.GetHashCode() + (l.Visible ? 1 : 0) + l.Xf.GetHashCode() * 7L; if (ui.ThumbV == v && ui.Pic != null) return ui.Pic;
+        ui.ThumbV = v; ui.ThumbBmp?.Dispose(); ui.ThumbBmp = Painter.Render.ObjectsThumb(ui.Group, 88, 68); return ui.Pic = Pix.ToBitmapSource(ui.ThumbBmp);
     }
 
     static string SubText(Layer L)
@@ -573,7 +633,8 @@ public partial class MainWindow
 
     void UpdateRow(RowUI ui)
     {
-        var L = ui.L;
+        if (ui.Group != null) { UpdateGroupRow(ui); return; }
+        var L = ui.L; ui.Row.Margin = new Thickness(L.Obj3D != null ? 14 : 0, 0, 0, RowGap); ui.Thumb.Background = L.Obj3D != null ? Brushes.Transparent : Checker();
         bool sel = layerSel.Contains(L), act = L == Doc.Active;
         var accent = (U.Accent as SolidColorBrush)?.Color ?? Colors.SteelBlue;
         // a lifted row keeps its selected color (opaque); the border is always 1.2 thick, only its color changes → content doesn't shift
@@ -626,11 +687,10 @@ public partial class MainWindow
             return;
         }
         void On(Action a) { DocOps.SetActive(Doc, L); a(); }
-        It(Loc.T("ai.bg_tool"), () => On(RemoveBackground));
-        Sep();
+        if (L.Obj3D == null) { It(Loc.T("ai.bg_tool"), () => On(RemoveBackground)); Sep(); }
         It(Loc.T("layers.rename"), () => { if (rowOf.TryGetValue(L, out var r)) BeginRename(r); }, Loc.T("layers.double_click"));
         It(Loc.T("layers.duplicate"), () => On(DuplicateSelected), "Ctrl+J");
-        It(Loc.T("layers.merge_down"), () => On(MergeDownActive), null, Doc.Layers.IndexOf(L) > 0);
+        if (L.Obj3D == null) It(Loc.T("layers.merge_down"), () => On(MergeDownActive), null, Doc.Layers.IndexOf(L) > 0);
         Sep();
         It(Loc.T("layers.flip_h"), () => On(() => DocOps.FlipLayer(Doc, true)));
         It(Loc.T("layers.flip_v"), () => On(() => DocOps.FlipLayer(Doc, false)));
@@ -694,7 +754,7 @@ public partial class MainWindow
     {
         FinishAnimNow();
         SetExtGap(-1);
-        var D = layerSel.Contains(grab.L) ? rows.Where(r => layerSel.Contains(r.L)).ToList() : new List<RowUI> { grab };
+        var D = grab.Group != null ? rows.Where(r => r == grab || grab.Group.Contains(r.L)).ToList() : layerSel.Contains(grab.L) ? rows.Where(r => r.Group == null && layerSel.Contains(r.L)).ToList() : new List<RowUI> { grab };
         var O = rows.Where(r => !D.Contains(r)).ToList();
         int iD = D.IndexOf(grab);
         ldrag = new LayerDrag
@@ -751,7 +811,7 @@ public partial class MainWindow
         Layer clickInstead = null;
         if (!cancel && g.Scattered && Math.Abs(g.LastY - g.StartY) < RowStep / 2) { cancel = true; clickInstead = g.Grab.L; }
         var final = g.O.Take(g.K).Concat(g.D).Concat(g.O.Skip(g.K)).ToList();
-        bool same = final.Select(r => r.L).SequenceEqual(rows.Select(r => r.L));
+        bool same = final.SequenceEqual(rows);
         if (cancel || same)
         {
             foreach (var r in rows) { r.Tgt = 0; r.LiftTgt = 0; }
@@ -759,7 +819,8 @@ public partial class MainWindow
             if (clickInstead != null) ClickLayer(clickInstead, false, false);
             return;
         }
-        var order = final.Select(r => r.L).Reverse().ToList();
+        // the objects always stay together: they come where their row lies
+        var order = final.SelectMany(r => r.Group != null ? objectsOpen ? final.Where(q => q.Group == null && r.Group.Contains(q.L)).Select(q => q.L) : r.Group : r.L.Obj3D != null ? Enumerable.Empty<Layer>() : new[] { r.L }).Reverse().ToList();
         long id0 = Doc.Undo.CurrentId; var s0 = new HashSet<Layer>(layerSel);
         if (DocOps.Reorder(Doc, order, g.D.Count > 1 ? Loc.F("layers.undo_move_n", g.D.Count) : Loc.T("layers.undo_order"))) RememberSel(id0, s0);
         else
@@ -1042,7 +1103,7 @@ public partial class MainWindow
             case "perf":
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                for (int i = 0; i < 10; i++) { rows.Clear(); rowOf.Clear(); LayerList.Children.Clear(); RefreshLayers(); LayerList.UpdateLayout(); }
+                for (int i = 0; i < 10; i++) { rows.Clear(); rowOf.Clear(); groupOf.Clear(); LayerList.Children.Clear(); RefreshLayers(); LayerList.UpdateLayout(); }
                 double full = sw.Elapsed.TotalMilliseconds / 10; sw.Restart();
                 sw.Reset();
                 for (int i = 0; i < 10; i++)
